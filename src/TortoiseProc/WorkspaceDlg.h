@@ -141,6 +141,41 @@ namespace Workspace
 		FileChange change;
 		bool checked = true;
 	};
+
+	struct SyncCommit
+	{
+		CString hash;
+		CString author;
+		CString email;
+		CString subject;
+		__time64_t time = 0;
+	};
+
+	/// what the Send / Receive page shows: which commits go where
+	struct SyncInfo
+	{
+		int generation = 0;
+		bool push = false;
+		bool reached = true;	///< false: the server could not be reached (fetch failed)
+		CString output;			///< what git said when something failed
+		CString branch;
+		CString remote;
+		CString target;			///< the server branch we compare with, e.g. origin/main
+		bool hasUpstream = false;
+		bool detached = false;
+		bool noRemote = false;
+		std::vector<SyncCommit> commits;
+		int total = 0;
+		int ahead = 0;
+		int behind = 0;
+	};
+
+	struct SyncResult
+	{
+		int generation = 0;
+		bool ok = false;
+		CString output;
+	};
 }
 
 /**
@@ -187,6 +222,8 @@ protected:
 	afx_msg LRESULT OnDetails(WPARAM wParam, LPARAM lParam);
 	afx_msg LRESULT OnDiffLoaded(WPARAM wParam, LPARAM lParam);
 	afx_msg LRESULT OnSaved(WPARAM wParam, LPARAM lParam);
+	afx_msg LRESULT OnSyncInfo(WPARAM wParam, LPARAM lParam);
+	afx_msg LRESULT OnSyncDone(WPARAM wParam, LPARAM lParam);
 	afx_msg HBRUSH OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor);
 	afx_msg void OnEditChange();
 	afx_msg void OnEditFocus();
@@ -201,8 +238,11 @@ private:
 		CreateRepo, Clone, ScrollThumb, ScrollTrack, CopyHash,
 		ActivityBar, FileDiff, FileUndo, FileMore, CommitAction,
 		// Save page
-		SvBack, SvAdvanced, SvFile, SvCheck, SvCheckAll, SvSave, SvSavePush, SvOpenDiff, SvUndo, SvCounter
+		SvBack, SvAdvanced, SvFile, SvCheck, SvCheckAll, SvSave, SvSavePush, SvOpenDiff, SvUndo, SvCounter,
+		// Send / Receive page
+		SyBack, SyAdvanced, SyGo, SyRetry, SySwitch, SySettings, SyRow
 	};
+	enum class SyncPhase { Checking, Ready, Running, Failed };
 	/// buttons of the details panel (HitKind::CommitAction)
 	enum CommitButton { CB_VIEW, CB_REVERT, CB_RESET, CB_MORE, CB_UNDOALL };
 	struct Hit
@@ -276,6 +316,20 @@ private:
 	void DrawStepTitle(Gdiplus::Graphics& g, const Palette& pal, float x, float y, int step, const CString& text, const Gdiplus::Color& color);
 	void DrawCheckbox(Gdiplus::Graphics& g, const Palette& pal, const Gdiplus::RectF& rc, bool checked, bool hot, bool disabled);
 	void DrawStatusBadge(Gdiplus::Graphics& g, const Gdiplus::RectF& rc, wchar_t status);
+
+	// Send (push) / Receive (pull, fetch) page
+	void OpenSyncPage(bool push);
+	void CloseSyncPage();
+	void CheckSync();
+	void RunSyncAction();
+	void SyncPrimaryAction();
+	UINT SyncErrorText() const;
+	void LayoutSyncPage();
+	void DrawPageTop(Gdiplus::Graphics& g, const Palette& pal, const CString& title, const CString& sub, HitKind back, HitKind advanced, const CString& advancedTip);
+	void DrawSyncPage(Gdiplus::Graphics& g, const Palette& pal);
+	void DrawSyncHero(Gdiplus::Graphics& g, const Palette& pal);
+	void DrawSyncList(Gdiplus::Graphics& g, const Palette& pal);
+	void DrawPrimaryButton(Gdiplus::Graphics& g, const Palette& pal, const Gdiplus::RectF& rc, wchar_t glyph, const CString& text, const Gdiplus::Color& color, bool enabled, bool busy, HitKind kind);
 
 	// drawing
 	Palette GetPalette() const;
@@ -408,6 +462,22 @@ private:
 	CRect m_rcSaveMsg;
 	CRect m_rcSubjectFrame;
 	CRect m_rcBodyFrame;
+
+	// Send / Receive page
+	bool m_bSyncOpen = false;
+	bool m_bSyncPush = false;
+	ULONGLONG m_syncOpenedAt = 0;
+	ULONGLONG m_syncPhaseAt = 0;
+	SyncPhase m_syncPhase = SyncPhase::Checking;
+	int m_syncGeneration = 0;
+	std::unique_ptr<Workspace::SyncInfo> m_sync;
+	CString m_syncOutput;		///< what git said when the last step failed
+	int m_syncDoneCount = 0;
+	float m_syncScroll = 0.0f;
+	float m_syncContent = 0.0f;
+	CRect m_rcSyncHero;
+	CRect m_rcSyncList;
+	CRect m_rcSyncRows;
 
 	std::vector<Hit> m_hits;
 	Hit m_hot;

@@ -47,6 +47,9 @@ constexpr UINT WM_WS_LOADED = WM_APP + 0x61;
 constexpr UINT WM_WS_DETAILS = WM_APP + 0x62;
 constexpr UINT WM_WS_DIFF = WM_APP + 0x63;
 constexpr UINT WM_WS_SAVED = WM_APP + 0x64;
+constexpr UINT WM_WS_SYNCINFO = WM_APP + 0x65;
+constexpr UINT WM_WS_SYNCDONE = WM_APP + 0x66;
+constexpr int MAX_SYNC_COMMITS = 200;
 constexpr UINT IDC_WS_SUBJECT = 0x5101;
 constexpr UINT IDC_WS_BODY = 0x5102;
 constexpr int MAX_DIFF_LINES = 4000;
@@ -92,6 +95,7 @@ constexpr int ACTION_COUNT = static_cast<int>(_countof(actions));
 constexpr int ACTION_COMMIT = 0;
 constexpr int ACTION_PULL = 1;
 constexpr int ACTION_PUSH = 2;
+constexpr int ACTION_FETCH = 3;
 constexpr int ACTION_STASH = 7;
 
 UINT TopicString(int topic, int part) { return IDS_LEARNGIT_REPO_TITLE + topic * 5 + part; }
@@ -990,6 +994,175 @@ std::unique_ptr<SaveResult> RunSave(CGit& git, const CString& message, const std
 	return res;
 }
 
+// ---- Send / Receive page ----
+
+CString JoinOutput(CString out, CString err)
+{
+	out.Trim();
+	err.Trim();
+	if (out.IsEmpty())
+		return err;
+	if (err.IsEmpty())
+		return out;
+	return out + L"\n" + err;
+}
+
+/// which commits would be sent / received; for Receive the server is asked first (fetch)
+std::unique_ptr<SyncInfo> LoadSyncInfo(CGit& git, int generation, bool push)
+{
+	auto res = std::make_unique<SyncInfo>();
+	res->generation = generation;
+	res->push = push;
+
+	CString out;
+	auto run = [&git, &out](const CString& cmd) {
+		out.Empty();
+		return git.Run(cmd, &out, CP_UTF8) == 0;
+	};
+
+	if (!run(L"git.exe symbolic-ref -q --short HEAD"))
+	{
+		res->detached = true;
+		return res;
+	}
+	res->branch = out.Trim();
+	if (run(L"git.exe rev-parse --abbrev-ref --symbolic-full-name @{u}") && !out.Trim().IsEmpty())
+	{
+		res->hasUpstream = true;
+		res->target = out.Trim();
+	}
+	if (run(L"git.exe config --get " + QuoteArg(L"branch." + res->branch + L".remote")))
+		res->remote = out.Trim();
+	if (res->remote.IsEmpty() || res->remote == L".")
+	{
+		std::vector<CString> remotes;
+		if (run(L"git.exe remote"))
+			remotes = Lines(out);
+		if (remotes.empty())
+		{
+			res->noRemote = !res->hasUpstream;
+			if (res->noRemote)
+				return res;
+		}
+		else
+		{
+			res->remote = remotes[0];
+			for (const auto& r : remotes)
+			{
+				if (r == L"origin")
+					res->remote = r;
+			}
+		}
+	}
+
+	// ask the server what it has now, so "behind" is true for both pages
+	if (!res->remote.IsEmpty() && res->remote != L".")
+	{
+		CString o;
+		CString e;
+		if (git.Run(L"git.exe fetch " + QuoteArg(res->remote), &o, &e, CP_UTF8) != 0)
+		{
+			res->reached = false;
+			res->output = JoinOutput(o, e);
+			if (!push)
+				return res; // nothing to receive when the server cannot be reached
+		}
+	}
+
+	if (!res->hasUpstream && !res->remote.IsEmpty())
+	{
+		const CString candidate = res->remote + L"/" + res->branch;
+		if (run(L"git.exe rev-parse -q --verify " + QuoteArg(L"refs/remotes/" + candidate)))
+			res->target = candidate;
+	}
+	if (!res->target.IsEmpty() && run(L"git.exe rev-list --left-right --count " + QuoteArg(L"HEAD..." + res->target)))
+	{
+		auto parts = Split(out.Trim(), L'\t');
+		if (parts.size() == 2)
+		{
+			res->ahead = _wtoi(parts[0]);
+			res->behind = _wtoi(parts[1]);
+		}
+	}
+
+	CString range;
+	if (push)
+		range = res->target.IsEmpty() ? L"HEAD --not " + QuoteArg(L"--remotes=" + res->remote) : QuoteArg(res->target + L"..HEAD");
+	else if (!res->target.IsEmpty())
+		range = QuoteArg(L"HEAD.." + res->target);
+	else
+		return res;
+
+	if (run(L"git.exe rev-list --count " + range))
+		res->total = _wtoi(out);
+	CString cmd;
+	cmd.Format(L"git.exe -c log.showSignature=false log -n %d --format=%%H%%x1f%%an%%x1f%%ae%%x1f%%at%%x1f%%s%%x1e %s --", MAX_SYNC_COMMITS, static_cast<LPCWSTR>(range));
+	if (run(cmd))
+	{
+		for (auto record : Split(out, L'\x1e'))
+		{
+			record.TrimLeft(L"\r\n");
+			auto fields = Split(record, L'\x1f');
+			if (fields.size() < 5)
+				continue;
+			SyncCommit c;
+			c.hash = fields[0];
+			c.author = fields[1];
+			c.email = fields[2];
+			c.time = _wtoi64(fields[3]);
+			c.subject = fields[4];
+			res->commits.push_back(std::move(c));
+		}
+	}
+	return res;
+}
+
+/// the plain "git push" / "git pull", the same you would type
+std::unique_ptr<SyncResult> RunSync(CGit& git, int generation, bool push, const CString& remote, const CString& branch, bool hasUpstream)
+{
+	auto res = std::make_unique<SyncResult>();
+	res->generation = generation;
+	CString cmd;
+	if (push)
+		cmd = hasUpstream ? CString(L"git.exe push") : L"git.exe push -u " + QuoteArg(remote) + L" " + QuoteArg(branch);
+	else
+	{
+		cmd = L"git.exe pull --no-edit";
+		CString rebase;
+		if (git.Run(L"git.exe config --get pull.rebase", &rebase, CP_UTF8) != 0 || rebase.Trim().IsEmpty())
+			cmd += L" --no-rebase"; // newer git refuses to guess when both sides have new commits
+		if (!hasUpstream)
+			cmd += L" " + QuoteArg(remote) + L" " + QuoteArg(branch);
+	}
+	CString out;
+	CString err;
+	res->ok = git.Run(cmd, &out, &err, CP_UTF8) == 0;
+	res->output = JoinOutput(out, err);
+	return res;
+}
+
+/// what the Send / Receive page offers right now
+enum class SyncMode { Detached, NoRemote, Behind, Nothing, NotOnServer, Go };
+
+SyncMode GetSyncMode(const SyncInfo& s)
+{
+	if (s.detached)
+		return SyncMode::Detached;
+	if (s.noRemote)
+		return SyncMode::NoRemote;
+	if (s.push)
+	{
+		if (s.behind > 0 && !s.target.IsEmpty())
+			return SyncMode::Behind;
+		if (s.target.IsEmpty())
+			return SyncMode::Go; // a new branch: sending creates it on the server
+		return s.total > 0 ? SyncMode::Go : SyncMode::Nothing;
+	}
+	if (s.target.IsEmpty())
+		return SyncMode::NotOnServer;
+	return s.total > 0 ? SyncMode::Go : SyncMode::Nothing;
+}
+
 // ---- drawing helpers ----
 
 float Clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
@@ -1189,6 +1362,8 @@ BEGIN_MESSAGE_MAP(CWorkspaceDlg, CResizableStandAloneDialog)
 	ON_MESSAGE(WM_WS_DETAILS, &CWorkspaceDlg::OnDetails)
 	ON_MESSAGE(WM_WS_DIFF, &CWorkspaceDlg::OnDiffLoaded)
 	ON_MESSAGE(WM_WS_SAVED, &CWorkspaceDlg::OnSaved)
+	ON_MESSAGE(WM_WS_SYNCINFO, &CWorkspaceDlg::OnSyncInfo)
+	ON_MESSAGE(WM_WS_SYNCDONE, &CWorkspaceDlg::OnSyncDone)
 	ON_WM_CTLCOLOR()
 	ON_EN_CHANGE(IDC_WS_SUBJECT, &CWorkspaceDlg::OnEditChange)
 	ON_EN_CHANGE(IDC_WS_BODY, &CWorkspaceDlg::OnEditChange)
@@ -1271,11 +1446,17 @@ void CWorkspaceDlg::OnDestroy()
 	KillTimer(DETAIL_TIMER);
 	++m_generation; // results that still arrive are ignored
 	++m_diffGeneration;
+	++m_syncGeneration;
 	CResizableStandAloneDialog::OnDestroy();
 }
 
 void CWorkspaceDlg::OnCancel()
 {
+	if (m_bSyncOpen)
+	{
+		CloseSyncPage();
+		return;
+	}
 	if (m_bSaveOpen)
 	{
 		CloseSavePage();
@@ -1460,6 +1641,11 @@ void CWorkspaceDlg::OpenRepo(const CString& path)
 
 	if (m_bSaveOpen)
 		CloseSavePage();
+	if (m_bSyncOpen)
+	{
+		m_syncPhase = SyncPhase::Ready; // a running push/pull keeps going, but this page is gone
+		CloseSyncPage();
+	}
 	m_popAction = -1;
 	m_data.reset();
 	m_sel = -1;
@@ -1730,6 +1916,11 @@ void CWorkspaceDlg::DoAction(int action)
 	if (action == ACTION_COMMIT && m_state == State::Ready)
 	{
 		OpenSavePage();
+		return;
+	}
+	if ((action == ACTION_PUSH || action == ACTION_PULL || action == ACTION_FETCH) && m_state == State::Ready && m_data && m_data->hasHead)
+	{
+		OpenSyncPage(action == ACTION_PUSH);
 		return;
 	}
 	RunProc(actions[action].command, m_sRepo);
@@ -2248,8 +2439,12 @@ bool CWorkspaceDlg::NeedsAnimation() const
 		return true;
 	if (m_bSaving || (m_bSaveOpen && m_bDiffLoading))
 		return true;
+	if (m_bSyncOpen && (m_syncPhase == SyncPhase::Checking || m_syncPhase == SyncPhase::Running))
+		return true;
 	if (m_bReduceMotion)
 		return false;
+	if (m_bSyncOpen && (now - m_syncOpenedAt < 320 || now - m_syncPhaseAt < 900))
+		return true;
 	if (m_bSaveOpen && now - m_saveOpenedAt < 320)
 		return true;
 	if (m_data && now - m_loadedAt < 4900)
@@ -2300,6 +2495,25 @@ void CWorkspaceDlg::OnTimer(UINT_PTR nIDEvent)
 
 BOOL CWorkspaceDlg::PreTranslateMessage(MSG* pMsg)
 {
+	if (m_bSyncOpen && pMsg->message == WM_KEYDOWN)
+	{
+		switch (pMsg->wParam)
+		{
+		case VK_ESCAPE:
+			CloseSyncPage();
+			return TRUE;
+		case VK_RETURN:
+			SyncPrimaryAction();
+			return TRUE;
+		case VK_F5:
+			if (m_syncPhase != SyncPhase::Running)
+				CheckSync();
+			return TRUE;
+		default:
+			break;
+		}
+		return CResizableStandAloneDialog::PreTranslateMessage(pMsg);
+	}
 	if (m_bSaveOpen && pMsg->message == WM_KEYDOWN)
 	{
 		const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
@@ -2660,6 +2874,31 @@ void CWorkspaceDlg::OnLButtonUp(UINT nFlags, CPoint point)
 			break;
 		}
 		break;
+	case HitKind::SyBack:
+		CloseSyncPage();
+		break;
+	case HitKind::SyAdvanced:
+	{
+		const bool push = m_bSyncPush;
+		CloseSyncPage();
+		RunProc(push ? L"push" : L"pull", m_sRepo);
+		break;
+	}
+	case HitKind::SyGo:
+		SyncPrimaryAction();
+		break;
+	case HitKind::SyRetry:
+		CheckSync();
+		break;
+	case HitKind::SySwitch:
+		OpenSyncPage(!m_bSyncPush);
+		break;
+	case HitKind::SySettings:
+		CloseSyncPage();
+		RunProc(L"settings", m_sRepo, L"/page:gitremote");
+		break;
+	case HitKind::SyRow:
+		break;
 	case HitKind::SvBack:
 		CloseSavePage();
 		break;
@@ -2697,6 +2936,8 @@ void CWorkspaceDlg::OnLButtonUp(UINT nFlags, CPoint point)
 
 void CWorkspaceDlg::OnContextMenu(CWnd* /*pWnd*/, CPoint point)
 {
+	if (m_bSyncOpen)
+		return;
 	if (m_bSaveOpen)
 	{
 		int index = -1;
@@ -2775,6 +3016,13 @@ BOOL CWorkspaceDlg::OnMouseWheel(UINT nFlags, short zDelta, CPoint pt)
 	CPoint client = pt;
 	ScreenToClient(&client);
 	const float steps = static_cast<float>(zDelta) / WHEEL_DELTA;
+	if (m_bSyncOpen)
+	{
+		const float maxScroll = (std::max)(0.0f, m_syncContent - m_rcSyncRows.Height());
+		m_syncScroll = std::clamp(m_syncScroll - steps * S(60.0f), 0.0f, maxScroll);
+		Invalidate(FALSE);
+		return TRUE;
+	}
 	if (m_bSaveOpen)
 	{
 		if (m_rcSaveList.PtInRect(client))
@@ -2901,6 +3149,7 @@ void CWorkspaceDlg::Layout()
 	m_rcScrollbar.right = m_rcList.right - SI(2);
 
 	LayoutSavePage();
+	LayoutSyncPage();
 	UpdateSaveEdits();
 }
 
@@ -3039,6 +3288,11 @@ void CWorkspaceDlg::Render(Gdiplus::Graphics& g, const CRect& client)
 		if (m_bSaveOpen)
 		{
 			DrawSavePage(g, pal);
+			break;
+		}
+		if (m_bSyncOpen)
+		{
+			DrawSyncPage(g, pal);
 			break;
 		}
 		DrawHeader(g, pal);
@@ -4367,6 +4621,12 @@ void CWorkspaceDlg::OpenSavePage()
 		return;
 	}
 	m_popAction = -1;
+	if (m_bSyncOpen)
+	{
+		if (m_syncPhase == SyncPhase::Running)
+			return;
+		CloseSyncPage();
+	}
 	if (!m_bSaveOpen)
 	{
 		m_bSaveOpen = true;
@@ -4645,7 +4905,7 @@ LRESULT CWorkspaceDlg::OnSaved(WPARAM /*wParam*/, LPARAM lParam)
 	if (!res->hash.IsEmpty())
 		m_sPendingSelection = res->hash; // show the new commit
 	if (res->push)
-		RunProc(L"push", m_sRepo);
+		OpenSyncPage(true);
 	return 0;
 }
 
@@ -5366,5 +5626,667 @@ void CWorkspaceDlg::DrawSaveMessage(Gdiplus::Graphics& g, const Palette& pal)
 		const float tx = x + S(42.0f);
 		DrawLine(g, m_sUserName, m_fontSmallBold.get(), RectF(tx, by + S(2.0f), leftW - S(42.0f), S(20.0f)), pal.text);
 		DrawLine(g, LoadStr(IDS_WS_SAVE_HINT), m_fontSmall.get(), RectF(tx, by + S(21.0f), leftW - S(42.0f), S(18.0f)), pal.muted);
+	}
+}
+
+// ---- Send (push) / Receive (pull) page ----
+
+void CWorkspaceDlg::OpenSyncPage(bool push)
+{
+	if (m_state != State::Ready || !m_data)
+		return;
+	m_popAction = -1;
+	if (m_bSaveOpen)
+		CloseSavePage();
+	if (m_syncPhase == SyncPhase::Running)
+	{
+		// a send/receive is still going: just show it again
+		m_bSyncOpen = true;
+		m_hot = Hit();
+		StartAnimation();
+		Invalidate(FALSE);
+		return;
+	}
+	if (!m_bSyncOpen || m_bSyncPush != push)
+		m_syncOpenedAt = GetTickCount64();
+	m_bSyncOpen = true;
+	m_bSyncPush = push;
+	m_hot = Hit();
+	SetFocus();
+	CheckSync();
+}
+
+void CWorkspaceDlg::CloseSyncPage()
+{
+	if (!m_bSyncOpen)
+		return;
+	m_bSyncOpen = false;
+	if (m_syncPhase != SyncPhase::Running)
+	{
+		++m_syncGeneration; // a check that still arrives is ignored
+		m_syncPhase = SyncPhase::Ready;
+	}
+	m_hot = Hit();
+	Invalidate(FALSE);
+}
+
+void CWorkspaceDlg::CheckSync()
+{
+	if (!m_bSyncOpen || m_syncPhase == SyncPhase::Running)
+		return;
+	m_syncPhase = SyncPhase::Checking;
+	m_syncPhaseAt = GetTickCount64();
+	m_syncOutput.Empty();
+	m_sync.reset();
+	m_syncScroll = 0.0f;
+	const int generation = ++m_syncGeneration;
+	auto git = std::make_unique<CGit>();
+	git->m_IsUseGitDLL = false;
+	git->m_CurrentDir = m_sRepo;
+	git->m_Environment = g_Git.m_Environment; // same ssh client and password window as the rest of TortoiseGit
+	const bool push = m_bSyncPush;
+	const HWND hWnd = GetSafeHwnd();
+	std::thread([hWnd, generation, push](std::unique_ptr<CGit> pGit) {
+		std::unique_ptr<SyncInfo> res;
+		try
+		{
+			res = LoadSyncInfo(*pGit, generation, push);
+		}
+		catch (...)
+		{
+			res = std::make_unique<SyncInfo>();
+			res->generation = generation;
+			res->push = push;
+			res->reached = false;
+			res->output = L"Unexpected error while talking to the server.";
+		}
+		if (::PostMessage(hWnd, WM_WS_SYNCINFO, 0, reinterpret_cast<LPARAM>(res.get())))
+			res.release();
+	}, std::move(git)).detach();
+	StartAnimation();
+	Invalidate(FALSE);
+}
+
+LRESULT CWorkspaceDlg::OnSyncInfo(WPARAM /*wParam*/, LPARAM lParam)
+{
+	std::unique_ptr<SyncInfo> res(reinterpret_cast<SyncInfo*>(lParam));
+	if (!res || res->generation != m_syncGeneration || m_syncPhase != SyncPhase::Checking)
+		return 0;
+	m_sync = std::move(res);
+	m_syncPhaseAt = GetTickCount64();
+	if (!m_sync->reached)
+	{
+		m_syncPhase = SyncPhase::Failed;
+		m_syncOutput = m_sync->output;
+	}
+	else
+		m_syncPhase = SyncPhase::Ready;
+	StartAnimation();
+	Invalidate(FALSE);
+	return 0;
+}
+
+void CWorkspaceDlg::SyncPrimaryAction()
+{
+	if (!m_bSyncOpen)
+		return;
+	if (m_syncPhase == SyncPhase::Failed)
+	{
+		CheckSync();
+		return;
+	}
+	if (m_syncPhase != SyncPhase::Ready || !m_sync)
+		return;
+	switch (GetSyncMode(*m_sync))
+	{
+	case SyncMode::NoRemote:
+		CloseSyncPage();
+		RunProc(L"settings", m_sRepo, L"/page:gitremote");
+		break;
+	case SyncMode::Behind:
+		OpenSyncPage(false);
+		break;
+	case SyncMode::Go:
+		RunSyncAction();
+		break;
+	default:
+		break;
+	}
+}
+
+void CWorkspaceDlg::RunSyncAction()
+{
+	if (!m_sync || m_syncPhase != SyncPhase::Ready)
+		return;
+	m_syncPhase = SyncPhase::Running;
+	m_syncPhaseAt = GetTickCount64();
+	m_syncDoneCount = m_sync->total;
+	const int generation = ++m_syncGeneration;
+	auto git = std::make_unique<CGit>();
+	git->m_IsUseGitDLL = false;
+	git->m_CurrentDir = m_sRepo;
+	git->m_Environment = g_Git.m_Environment;
+	const bool push = m_sync->push;
+	const CString remote = m_sync->remote;
+	const CString branch = m_sync->branch;
+	const bool hasUpstream = m_sync->hasUpstream;
+	const HWND hWnd = GetSafeHwnd();
+	std::thread([hWnd, generation, push, remote, branch, hasUpstream](std::unique_ptr<CGit> pGit) {
+		std::unique_ptr<SyncResult> res;
+		try
+		{
+			res = RunSync(*pGit, generation, push, remote, branch, hasUpstream);
+		}
+		catch (...)
+		{
+			res = std::make_unique<SyncResult>();
+			res->generation = generation;
+			res->output = L"Unexpected error while talking to the server.";
+		}
+		if (::PostMessage(hWnd, WM_WS_SYNCDONE, 0, reinterpret_cast<LPARAM>(res.get())))
+			res.release();
+	}, std::move(git)).detach();
+	StartAnimation();
+	Invalidate(FALSE);
+}
+
+LRESULT CWorkspaceDlg::OnSyncDone(WPARAM /*wParam*/, LPARAM lParam)
+{
+	std::unique_ptr<SyncResult> res(reinterpret_cast<SyncResult*>(lParam));
+	if (!res || res->generation != m_syncGeneration)
+		return 0;
+	const bool push = m_bSyncPush;
+	m_syncPhaseAt = GetTickCount64();
+	if (res->ok)
+	{
+		m_syncPhase = SyncPhase::Ready;
+		const int n = m_syncDoneCount;
+		CloseSyncPage();
+		if (push)
+			ShowToast(n == 1 ? LoadStr(IDS_WS_SYNC_SENT1) : FormatStr(IDS_WS_SYNC_SENT, n));
+		else
+			ShowToast(n == 1 ? LoadStr(IDS_WS_SYNC_RECEIVED1) : FormatStr(IDS_WS_SYNC_RECEIVED, n));
+	}
+	else
+	{
+		m_syncPhase = SyncPhase::Failed;
+		m_syncOutput = res->output;
+		m_syncScroll = 0.0f;
+		if (!m_bSyncOpen && m_state == State::Ready)
+		{
+			m_bSyncOpen = true; // show what went wrong
+			m_syncOpenedAt = GetTickCount64();
+		}
+	}
+	Reload(true);
+	if (res->ok)
+		m_sPendingSelection.Empty(); // show the newest commit after sending/receiving
+	StartAnimation();
+	Invalidate(FALSE);
+	return 0;
+}
+
+UINT CWorkspaceDlg::SyncErrorText() const
+{
+	CString o = m_syncOutput;
+	o.MakeLower();
+	auto has = [&o](LPCWSTR s) { return o.Find(s) >= 0; };
+	if (has(L"conflict"))
+		return IDS_WS_SYNC_CONFLICT;
+	if (has(L"would be overwritten") || has(L"commit your changes or stash") || has(L"unstaged changes") || has(L"uncommitted changes"))
+		return IDS_WS_SYNC_LOCALCHANGES;
+	if (has(L"[rejected]") || has(L"non-fast-forward") || has(L"fetch first") || has(L"failed to push some refs"))
+		return IDS_WS_SYNC_REJECTED;
+	if (has(L"does not appear to be a git repository") || has(L"could not resolve host") || has(L"timed out") || has(L"connection refused") || has(L"network is unreachable") || has(L"failed to connect"))
+		return IDS_WS_SYNC_NETWORK;
+	if (has(L"authentication failed") || has(L"permission denied") || has(L"could not read username") || has(L"could not read password") || has(L"returned error: 403") || has(L"returned error: 401") || has(L"access denied") || has(L"host key verification failed"))
+		return IDS_WS_SYNC_AUTH;
+	if (has(L"unable to access") || has(L"could not read from remote repository"))
+		return IDS_WS_SYNC_NETWORK;
+	return IDS_WS_SYNC_GENERIC;
+}
+
+void CWorkspaceDlg::LayoutSyncPage()
+{
+	CRect body = m_rcMain;
+	body.top = m_rcMain.top + SI(58) + SI(14);
+	m_rcSyncHero = body;
+	m_rcSyncHero.bottom = m_rcSyncHero.top + SI(252);
+	m_rcSyncList = body;
+	m_rcSyncList.top = m_rcSyncHero.bottom + SI(16);
+	m_rcSyncRows = m_rcSyncList;
+	m_rcSyncRows.DeflateRect(SI(8), SI(60), SI(8), SI(10));
+}
+
+void CWorkspaceDlg::DrawPageTop(Gdiplus::Graphics& g, const Palette& pal, const CString& title, const CString& sub, HitKind back, HitKind advanced, const CString& advancedTip)
+{
+	CRect topRc = m_rcMain;
+	topRc.bottom = topRc.top + SI(58);
+	const RectF top = ToRectF(topRc);
+	{
+		const PointF c(top.X + S(21.0f), top.Y + S(27.0f));
+		const bool hot = IsHot(back);
+		FillCircle(g, c, S(21.0f), hot ? pal.hover : pal.card);
+		StrokeCircle(g, c, S(21.0f), hot ? Alpha(pal.text, 90) : pal.border, S(1.0f));
+		const RectF rc(c.X - S(21.0f), c.Y - S(21.0f), S(42.0f), S(42.0f));
+		DrawGlyph(g, 0xE72B, rc, pal.text, S(15.0f));
+		if (hot)
+			SetTooltip(rc, LoadStr(IDS_WS_SAVE_BACK));
+		AddHit(ToCRect(rc), back);
+	}
+	const CString adv = LoadStr(IDS_WS_SAVE_ADVANCED);
+	const float advW = S(44.0f) + MeasureWidth(g, adv, m_fontSmallBold.get());
+	const float textX = top.X + S(58.0f);
+	const float textW = top.GetRight() - advW - S(16.0f) - textX;
+	DrawLine(g, title, m_fontRepoTitle.get(), RectF(textX, top.Y + S(1.0f), textW, S(32.0f)), pal.text);
+	DrawLine(g, sub, m_fontSmall.get(), RectF(textX, top.Y + S(34.0f), textW, S(20.0f)), pal.muted);
+	const bool advHot = IsHot(advanced);
+	const RectF advRc(top.GetRight() - advW, top.Y + S(12.0f), advW, S(30.0f));
+	DrawSmallButton(g, pal, advRc.X, advRc.Y, 0xE713, adv, Color(colGray), advHot, 0, advanced, &topRc);
+	if (advHot)
+		SetTooltip(advRc, advancedTip);
+}
+
+void CWorkspaceDlg::DrawPrimaryButton(Gdiplus::Graphics& g, const Palette& pal, const RectF& rc, wchar_t glyph, const CString& text, const Color& color, bool enabled, bool busy, HitKind kind)
+{
+	const Color fill = enabled || busy ? color : Mix(color, pal.card, 0.6f);
+	DrawButton(g, pal, ToCRect(rc), CString(), true, enabled && IsHot(kind), &fill);
+	if (busy)
+	{
+		const float t = static_cast<float>(GetTickCount64() % 900) / 900.0f;
+		Gdiplus::Pen pen(Color(0xFFFFFFFF), S(2.2f));
+		pen.SetStartCap(Gdiplus::LineCapRound);
+		pen.SetEndCap(Gdiplus::LineCapRound);
+		g.DrawArc(&pen, rc.X + S(19.0f), rc.Y + rc.Height / 2.0f - S(8.0f), S(16.0f), S(16.0f), t * 360.0f, 270.0f);
+	}
+	else
+		DrawGlyph(g, glyph, RectF(rc.X + S(16.0f), rc.Y, S(22.0f), rc.Height), Color(enabled ? 0xFFFFFFFF : 0xD0FFFFFF), S(15.0f));
+	DrawLine(g, text, m_fontButton.get(), RectF(rc.X + S(46.0f), rc.Y, rc.Width - S(54.0f), rc.Height), Color(enabled || busy ? 0xFFFFFFFF : 0xD0FFFFFF));
+	if (enabled)
+		AddHit(ToCRect(rc), kind);
+}
+
+void CWorkspaceDlg::DrawSyncPage(Gdiplus::Graphics& g, const Palette& pal)
+{
+	if (!m_data)
+		return;
+	const ULONGLONG age = GetTickCount64() - m_syncOpenedAt;
+	const float t = m_bReduceMotion ? 1.0f : Ease(age / 280.0f);
+	const Gdiplus::GraphicsState state = g.Save();
+	CRect clip = m_rcMain;
+	clip.InflateRect(SI(20), SI(18), SI(20), SI(20));
+	g.SetClip(ToRectF(clip));
+	g.TranslateTransform((1.0f - t) * S(40.0f), 0.0f);
+
+	CString server = L"…";
+	if (m_sync && !m_sync->target.IsEmpty())
+		server = m_sync->target;
+	else if (m_sync && !m_sync->remote.IsEmpty())
+		server = m_sync->remote;
+	CString sub;
+	sub.Format(LoadStr(IDS_WS_SYNC_SUB), static_cast<LPCWSTR>(m_data->branch), static_cast<LPCWSTR>(server));
+	DrawPageTop(g, pal, LoadStr(m_bSyncPush ? IDS_WS_SYNC_PUSH_TITLE : IDS_WS_SYNC_PULL_TITLE), sub, HitKind::SyBack, HitKind::SyAdvanced, LoadStr(IDS_WS_SYNC_ADV_TIP));
+
+	DrawSyncHero(g, pal);
+	DrawSyncList(g, pal);
+	g.Restore(state);
+}
+
+void CWorkspaceDlg::DrawSyncHero(Gdiplus::Graphics& g, const Palette& pal)
+{
+	const RectF card = ToRectF(m_rcSyncHero);
+	FillRound(g, card, S(18.0f), pal.card);
+	StrokeRound(g, card, S(18.0f), pal.border, S(1.0f));
+
+	const bool push = m_bSyncPush;
+	const Color color(push ? colViolet : colBlue);
+	const ULONGLONG now = GetTickCount64();
+	const bool busy = m_syncPhase == SyncPhase::Checking || m_syncPhase == SyncPhase::Running;
+	const SyncMode mode = m_sync && m_syncPhase != SyncPhase::Failed ? GetSyncMode(*m_sync) : SyncMode::Go;
+
+	// the two places: your computer on the left, the server on the right
+	const float radius = S(34.0f);
+	const float cy = card.Y + S(74.0f);
+	const PointF me(card.X + S(110.0f), cy);
+	const PointF server(card.GetRight() - S(110.0f), cy);
+	auto node = [&](const PointF& c, wchar_t glyph, const CString& name, const CString& detail, const Color& tint) {
+		FillCircle(g, c, radius + S(8.0f), Alpha(tint, pal.dark ? 26 : 20));
+		FillCircle(g, c, radius, Soft(tint));
+		StrokeCircle(g, c, radius, Alpha(tint, 150), S(1.5f));
+		DrawGlyph(g, glyph, RectF(c.X - radius, c.Y - radius, radius * 2.0f, radius * 2.0f), Deep(tint), S(24.0f));
+		const float w = S(200.0f);
+		DrawLine(g, name, m_fontItemBold.get(), RectF(c.X - w / 2.0f, c.Y + radius + S(12.0f), w, S(22.0f)), pal.text, Gdiplus::StringAlignmentCenter);
+		DrawLine(g, detail, m_fontSmall.get(), RectF(c.X - w / 2.0f, c.Y + radius + S(34.0f), w, S(18.0f)), pal.muted, Gdiplus::StringAlignmentCenter);
+	};
+	CString serverName = m_sync && !m_sync->target.IsEmpty() ? m_sync->target : (m_sync ? m_sync->remote : CString());
+	if (m_sync && m_sync->push && m_sync->target.IsEmpty() && !m_sync->remote.IsEmpty())
+		serverName = m_sync->remote + L"/" + m_sync->branch + L"  (" + LoadStr(IDS_WS_SYNC_NEWONSERVER) + L")";
+	node(me, 0xE7F4, LoadStr(IDS_WS_SYNC_COMPUTER), m_data->branch, Color(push ? colViolet : colGreen));
+	node(server, 0xE753, LoadStr(IDS_WS_SYNC_SERVER), serverName.IsEmpty() ? CString(L"…") : serverName, Color(push ? colGreen : colBlue));
+
+	// the road between them
+	const float x0 = me.X + radius + S(18.0f);
+	const float x1 = server.X - radius - S(18.0f);
+	{
+		Gdiplus::Pen road(Alpha(color, busy ? 70 : 110), S(3.0f));
+		road.SetStartCap(Gdiplus::LineCapRound);
+		road.SetEndCap(Gdiplus::LineCapRound);
+		if (mode == SyncMode::Nothing || mode == SyncMode::Detached || mode == SyncMode::NoRemote || mode == SyncMode::NotOnServer || m_syncPhase == SyncPhase::Failed)
+			road.SetDashStyle(Gdiplus::DashStyleDot);
+		g.DrawLine(&road, x0, cy, x1, cy);
+		// arrow at the destination
+		const float ax = push ? x1 : x0;
+		const float dir = push ? 1.0f : -1.0f;
+		Gdiplus::Pen arrow(Alpha(color, 170), S(3.0f));
+		arrow.SetStartCap(Gdiplus::LineCapRound);
+		arrow.SetEndCap(Gdiplus::LineCapRound);
+		g.DrawLine(&arrow, ax, cy, ax - dir * S(9.0f), cy - S(8.0f));
+		g.DrawLine(&arrow, ax, cy, ax - dir * S(9.0f), cy + S(8.0f));
+	}
+	if (busy && !m_bReduceMotion)
+	{
+		// little packages travelling along the road
+		const float period = m_syncPhase == SyncPhase::Running ? 1100.0f : 1600.0f;
+		const float tt = static_cast<float>(now % static_cast<ULONGLONG>(period)) / period;
+		for (int i = 0; i < 4; ++i)
+		{
+			const float p = std::fmod(tt + i / 4.0f, 1.0f);
+			const float x = push ? x0 + p * (x1 - x0) : x1 - p * (x1 - x0);
+			const int a = static_cast<int>(std::sin(p * PI) * 255.0f);
+			FillCircle(g, PointF(x, cy), S(6.0f), Alpha(color, a));
+		}
+	}
+
+	// the badge in the middle: how many, all good, or a warning
+	const PointF mid((x0 + x1) / 2.0f, cy);
+	const float badgeR = S(24.0f);
+	if (m_syncPhase == SyncPhase::Failed)
+	{
+		FillCircle(g, mid, badgeR, Color(colRed));
+		DrawGlyph(g, 0xE711, RectF(mid.X - badgeR, mid.Y - badgeR, badgeR * 2.0f, badgeR * 2.0f), Color(0xFFFFFFFF), S(15.0f));
+	}
+	else if (m_syncPhase == SyncPhase::Ready && m_sync)
+	{
+		const float pop = m_bReduceMotion ? 1.0f : EaseOutBack((std::min)(1.0f, (now - m_syncPhaseAt) / 420.0f));
+		const float r = badgeR * pop;
+		if (mode == SyncMode::Nothing)
+		{
+			FillCircle(g, mid, r, Color(colGreen));
+			DrawGlyph(g, 0xE73E, RectF(mid.X - r, mid.Y - r, r * 2.0f, r * 2.0f), Color(0xFFFFFFFF), S(18.0f) * pop);
+		}
+		else if (mode == SyncMode::Behind || mode == SyncMode::Detached || mode == SyncMode::NoRemote || mode == SyncMode::NotOnServer)
+		{
+			FillCircle(g, mid, r, Color(colAmber));
+			DrawGlyph(g, 0xE7BA, RectF(mid.X - r, mid.Y - r, r * 2.0f, r * 2.0f), Color(0xFFFFFFFF), S(16.0f) * pop);
+		}
+		else
+		{
+			FillCircle(g, mid, r + S(5.0f), Alpha(color, 50));
+			FillCircle(g, mid, r, color);
+			CString n;
+			n.Format(L"%d", m_sync->total);
+			Gdiplus::Font font(m_family.get(), (m_sync->total > 99 ? S(14.0f) : S(18.0f)) * pop, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+			DrawLine(g, n, &font, RectF(mid.X - r, mid.Y - r, r * 2.0f, r * 2.0f), Color(0xFFFFFFFF), Gdiplus::StringAlignmentCenter);
+		}
+	}
+
+	// bottom: what this means, and the big button
+	const float x = card.X + S(24.0f);
+	const float w = card.Width - S(48.0f);
+	const float by = card.GetBottom() - S(64.0f);
+	const float bh = S(44.0f);
+	{
+		Gdiplus::Pen sep(pal.border, S(1.0f));
+		g.DrawLine(&sep, card.X + S(1.0f), by - S(14.0f), card.GetRight() - S(1.0f), by - S(14.0f));
+	}
+
+	CString btnText;
+	wchar_t btnGlyph = push ? 0xE898 : 0xE896;
+	bool btnEnabled = false;
+	Color btnColor = color;
+	HitKind btnKind = HitKind::SyGo;
+	wchar_t noteGlyph = 0;
+	CString note;
+	Color noteColor = pal.muted;
+
+	if (m_syncPhase == SyncPhase::Checking)
+	{
+		btnText = LoadStr(IDS_WS_SYNC_CHECKING);
+		note = LoadStr(IDS_WS_SYNC_CHECKING);
+		noteGlyph = 0xE895;
+	}
+	else if (m_syncPhase == SyncPhase::Running)
+	{
+		btnText = LoadStr(push ? IDS_WS_SYNC_SENDING : IDS_WS_SYNC_RECEIVING);
+	}
+	else if (m_syncPhase == SyncPhase::Failed)
+	{
+		btnText = LoadStr(IDS_WS_SYNC_RETRY);
+		btnGlyph = 0xE72C;
+		btnEnabled = true;
+		btnColor = Color(colRed);
+		btnKind = HitKind::SyRetry;
+		note = LoadStr(SyncErrorText());
+		noteGlyph = 0xE7BA;
+		noteColor = Deep(Color(colRed));
+	}
+	else if (m_sync)
+	{
+		const int total = m_sync->total;
+		switch (mode)
+		{
+		case SyncMode::Detached:
+			btnText = LoadStr(push ? IDS_WS_SYNC_SEND_BTN1 : IDS_WS_SYNC_RECV_BTN1);
+			note = LoadStr(IDS_WS_SYNC_DETACHED);
+			noteGlyph = 0xE7BA;
+			noteColor = Deep(Color(colAmber));
+			break;
+		case SyncMode::NoRemote:
+			btnText = LoadStr(IDS_WS_SYNC_SETTINGS);
+			btnGlyph = 0xE713;
+			btnEnabled = true;
+			btnKind = HitKind::SySettings;
+			note = LoadStr(IDS_WS_SYNC_NOREMOTE);
+			noteGlyph = 0xE7BA;
+			noteColor = Deep(Color(colAmber));
+			break;
+		case SyncMode::Behind:
+		{
+			btnText = LoadStr(IDS_WS_SYNC_GOTORECEIVE);
+			btnGlyph = 0xE896;
+			btnEnabled = true;
+			btnColor = Color(colBlue);
+			btnKind = HitKind::SySwitch;
+			note = m_sync->behind == 1 ? LoadStr(IDS_WS_SYNC_BEHIND1) : FormatStr(IDS_WS_SYNC_BEHIND, m_sync->behind);
+			noteGlyph = 0xE7BA;
+			noteColor = Deep(Color(colAmber));
+			break;
+		}
+		case SyncMode::NotOnServer:
+			btnText = LoadStr(IDS_WS_SYNC_RECV_BTN1);
+			note = LoadStr(IDS_WS_SYNC_NOTONSERVER);
+			noteGlyph = 0xE946;
+			break;
+		case SyncMode::Nothing:
+			btnText = push ? FormatStr(IDS_WS_SYNC_SEND_BTN, 0) : FormatStr(IDS_WS_SYNC_RECV_BTN, 0);
+			note = LoadStr(push ? IDS_WS_SYNC_NOTHING_SEND : IDS_WS_SYNC_NOTHING_RECV);
+			noteGlyph = 0xE73E;
+			noteColor = Deep(Color(colGreen));
+			break;
+		case SyncMode::Go:
+			btnEnabled = true;
+			if (push)
+				btnText = total == 1 ? LoadStr(IDS_WS_SYNC_SEND_BTN1) : FormatStr(IDS_WS_SYNC_SEND_BTN, total);
+			else
+				btnText = total == 1 ? LoadStr(IDS_WS_SYNC_RECV_BTN1) : FormatStr(IDS_WS_SYNC_RECV_BTN, total);
+			if (push && m_sync->target.IsEmpty())
+			{
+				note = LoadStr(IDS_WS_SYNC_NEWBRANCH);
+				noteGlyph = 0xE946;
+			}
+			else if (!push && m_sync->ahead > 0)
+			{
+				note = m_sync->ahead == 1 ? LoadStr(IDS_WS_SYNC_DIVERGED1) : FormatStr(IDS_WS_SYNC_DIVERGED, m_sync->ahead);
+				noteGlyph = 0xE946;
+				noteColor = Deep(Color(colAmber));
+			}
+			else if (!push && !m_data->wip.empty())
+			{
+				note = LoadStr(IDS_WS_SYNC_DIRTY);
+				noteGlyph = 0xE946;
+			}
+			break;
+		}
+	}
+
+	const float bw = (std::max)(S(170.0f), MeasureWidth(g, btnText, m_fontButton.get()) + S(72.0f));
+	const RectF br(x + w - bw, by, bw, bh);
+	DrawPrimaryButton(g, pal, br, btnGlyph, btnText, btnColor, btnEnabled && !busy, m_syncPhase == SyncPhase::Running || m_syncPhase == SyncPhase::Checking, btnKind);
+
+	const float leftW = br.X - S(20.0f) - x;
+	if (!note.IsEmpty() && leftW > S(100.0f))
+	{
+		if (noteGlyph)
+			DrawGlyph(g, noteGlyph, RectF(x, by, S(20.0f), bh), noteColor, S(15.0f));
+		const float tx = x + (noteGlyph ? S(30.0f) : 0.0f);
+		const float tw = leftW - (tx - x);
+		const float th = MeasureWrapped(g, note, m_fontSmallBold.get(), tw);
+		DrawWrapped(g, note, m_fontSmallBold.get(), tx, by + (std::max)(-S(6.0f), (bh - th) / 2.0f), tw, noteColor);
+	}
+}
+
+void CWorkspaceDlg::DrawSyncList(Gdiplus::Graphics& g, const Palette& pal)
+{
+	const RectF card = ToRectF(m_rcSyncList);
+	if (card.Height < S(80.0f))
+		return;
+	FillRound(g, card, S(16.0f), pal.card);
+	StrokeRound(g, card, S(16.0f), pal.border, S(1.0f));
+	const float x = card.X + S(20.0f);
+	const float w = card.Width - S(40.0f);
+	const bool push = m_bSyncPush;
+	const Color color(push ? colViolet : colBlue);
+	const RectF rows = ToRectF(m_rcSyncRows);
+
+	// the failure: show exactly what git said
+	if (m_syncPhase == SyncPhase::Failed)
+	{
+		DrawGlyph(g, 0xE756, RectF(x, card.Y + S(18.0f), S(22.0f), S(24.0f)), Deep(Color(colRed)), S(15.0f));
+		DrawLine(g, LoadStr(IDS_WS_SYNC_DETAILS), m_fontDetailTitle.get(), RectF(x + S(32.0f), card.Y + S(17.0f), w - S(32.0f), S(26.0f)), pal.text);
+		const Gdiplus::GraphicsState st = g.Save();
+		g.IntersectClip(rows);
+		CString text = m_syncOutput.IsEmpty() ? CString(L"(git did not say anything)") : m_syncOutput;
+		text.Replace(L"\r\n", L"\n");
+		const float th = MeasureWrapped(g, text, m_fontMono.get(), rows.Width - S(28.0f));
+		m_syncContent = th + S(24.0f);
+		const RectF box(rows.X + S(4.0f), rows.Y - m_syncScroll, rows.Width - S(8.0f), (std::max)(rows.Height, th + S(24.0f)));
+		FillRound(g, box, S(10.0f), pal.dark ? Color(0xFF181818) : Mix(pal.bg, pal.card, 0.4f));
+		DrawWrapped(g, text, m_fontMono.get(), box.X + S(14.0f), box.Y + S(12.0f), box.Width - S(28.0f), pal.text);
+		g.Restore(st);
+		return;
+	}
+
+	DrawGlyph(g, push ? 0xE898 : 0xE896, RectF(x, card.Y + S(18.0f), S(22.0f), S(24.0f)), Deep(color), S(15.0f));
+	const CString title = LoadStr(push ? IDS_WS_SYNC_TOSEND : IDS_WS_SYNC_TORECEIVE);
+	DrawLine(g, title, m_fontDetailTitle.get(), RectF(x + S(32.0f), card.Y + S(17.0f), w - S(32.0f), S(26.0f)), pal.text);
+	if (m_sync && m_syncPhase != SyncPhase::Checking && m_sync->total > 0)
+	{
+		const float tw = MeasureWidth(g, title, m_fontDetailTitle.get());
+		CString n;
+		n.Format(L"%d", m_sync->total);
+		const float cw = MeasureWidth(g, n, m_fontPill.get()) + S(16.0f);
+		const RectF chip(x + S(42.0f) + tw, card.Y + S(19.0f), cw, S(22.0f));
+		FillRound(g, chip, S(11.0f), Soft(color));
+		DrawLine(g, n, m_fontPill.get(), chip, Deep(color), Gdiplus::StringAlignmentCenter);
+	}
+	{
+		Gdiplus::Pen sep(pal.border, S(1.0f));
+		g.DrawLine(&sep, card.X + S(1.0f), rows.Y - S(6.0f), card.GetRight() - S(1.0f), rows.Y - S(6.0f));
+	}
+
+	const Gdiplus::GraphicsState st = g.Save();
+	g.IntersectClip(rows);
+	const float rh = S(56.0f);
+	const ULONGLONG now = GetTickCount64();
+
+	if (m_syncPhase == SyncPhase::Checking || !m_sync)
+	{
+		// soft placeholder rows while the server answers
+		const float pulse = m_bReduceMotion ? 0.5f : 0.5f + 0.5f * std::sin(static_cast<float>(now % 1400) / 1400.0f * 2.0f * PI);
+		const Color shade = Mix(pal.border, pal.hover, pulse);
+		for (int i = 0; i < 3; ++i)
+		{
+			const float y = rows.Y + i * rh;
+			FillCircle(g, PointF(rows.X + S(28.0f), y + rh / 2.0f), S(15.0f), shade);
+			FillRound(g, RectF(rows.X + S(56.0f), y + S(14.0f), rows.Width * (0.55f - i * 0.08f), S(12.0f)), S(6.0f), shade);
+			FillRound(g, RectF(rows.X + S(56.0f), y + S(33.0f), rows.Width * 0.25f, S(10.0f)), S(5.0f), shade);
+		}
+		m_syncContent = 0.0f;
+		g.Restore(st);
+		return;
+	}
+
+	if (m_sync->commits.empty())
+	{
+		// nothing in the list: a calm empty state
+		m_syncContent = 0.0f;
+		const SyncMode mode = GetSyncMode(*m_sync);
+		const bool good = mode == SyncMode::Nothing;
+		const Color tint = good ? Color(colGreen) : pal.muted;
+		const PointF c(rows.X + rows.Width / 2.0f, rows.Y + (std::min)(rows.Height / 2.0f - S(20.0f), S(70.0f)));
+		FillCircle(g, c, S(30.0f), good ? Soft(tint) : pal.hover);
+		DrawGlyph(g, good ? 0xE73E : (push ? 0xE898 : 0xE896), RectF(c.X - S(30.0f), c.Y - S(30.0f), S(60.0f), S(60.0f)), good ? Deep(tint) : pal.muted, S(22.0f));
+		const CString main = good ? LoadStr(push ? IDS_WS_SYNC_NOTHING_SEND : IDS_WS_SYNC_NOTHING_RECV) : CString();
+		if (!main.IsEmpty())
+			DrawLine(g, main, m_fontItemBold.get(), RectF(rows.X, c.Y + S(42.0f), rows.Width, S(22.0f)), pal.text, Gdiplus::StringAlignmentCenter);
+		DrawLine(g, LoadStr(IDS_WS_SYNC_NOTHING_SUB), m_fontSmall.get(), RectF(rows.X, c.Y + S(66.0f), rows.Width, S(20.0f)), pal.muted, Gdiplus::StringAlignmentCenter);
+		g.Restore(st);
+		return;
+	}
+
+	const int count = static_cast<int>(m_sync->commits.size());
+	const bool more = m_sync->total > count;
+	m_syncContent = (count + (more ? 1 : 0)) * rh;
+	const float maxScroll = (std::max)(0.0f, m_syncContent - rows.Height);
+	m_syncScroll = std::clamp(m_syncScroll, 0.0f, maxScroll);
+	const float since = static_cast<float>(now - m_syncPhaseAt);
+	for (int i = 0; i < count; ++i)
+	{
+		const float y = rows.Y + i * rh - m_syncScroll;
+		if (y + rh < rows.Y || y > rows.GetBottom())
+			continue;
+		const float appear = m_bReduceMotion ? 1.0f : Ease(std::clamp((since - i * 40.0f) / 260.0f, 0.0f, 1.0f));
+		const float dx = (1.0f - appear) * S(16.0f);
+		const auto& c = m_sync->commits[i];
+		const RectF row(rows.X + dx, y, rows.Width, rh);
+		if (i + 1 < count || more)
+		{
+			Gdiplus::Pen line(Alpha(pal.border, 160), S(1.0f));
+			g.DrawLine(&line, row.X + S(56.0f), row.GetBottom() - S(0.5f), row.GetRight() - S(12.0f), row.GetBottom() - S(0.5f));
+		}
+		DrawAvatar(g, c.author, c.email, PointF(row.X + S(28.0f), y + rh / 2.0f), S(15.0f));
+		const CString hash = c.hash.Left(8);
+		const float hw = MeasureWidth(g, hash, m_fontMono.get()) + S(8.0f);
+		const float textW = row.Width - S(56.0f) - hw - S(20.0f);
+		DrawLine(g, c.subject, m_fontItemBold.get(), RectF(row.X + S(56.0f), y + S(9.0f), textW, S(21.0f)), Alpha(pal.text, static_cast<int>(255 * appear)));
+		DrawLine(g, c.author + L"  ·  " + RelativeTime(c.time), m_fontSmall.get(), RectF(row.X + S(56.0f), y + S(30.0f), textW, S(18.0f)), pal.muted);
+		DrawLine(g, hash, m_fontMono.get(), RectF(row.GetRight() - hw - S(12.0f), y, hw, rh), pal.muted, Gdiplus::StringAlignmentFar);
+	}
+	if (more)
+	{
+		const float y = rows.Y + count * rh - m_syncScroll;
+		CString s;
+		s.Format(LoadStr(IDS_WS_SYNC_MORE), m_sync->total - count);
+		DrawLine(g, s, m_fontSmallBold.get(), RectF(rows.X + S(56.0f), y, rows.Width - S(70.0f), rh), pal.muted);
+	}
+	g.Restore(st);
+
+	// a thin scrollbar when the list is longer than the card
+	if (maxScroll > 0.0f)
+	{
+		const float trackH = rows.Height;
+		const float thumbH = (std::max)(S(30.0f), trackH * rows.Height / m_syncContent);
+		const float thumbY = rows.Y + (trackH - thumbH) * (m_syncScroll / maxScroll);
+		FillRound(g, RectF(rows.GetRight() - S(6.0f), thumbY, S(4.0f), thumbH), S(2.0f), Alpha(pal.muted, 110));
 	}
 }

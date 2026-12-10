@@ -13536,3 +13536,171 @@ msgstr "Ctrl+Enter salva"
 #. Resource IDs: (IDS_WS_SAVE_LONG)
 msgid "Short titles are easier to read: try to stay under 72 letters and put the rest in the details."
 msgstr "Títulos curtos são mais fáceis de ler: tente ficar abaixo de 72 letras e coloque o resto nos detalhes."
+
+#. Resource IDs: (IDS_WS_SYNC_PUSH_TITLE)
+msgid "Send your work"
+msgstr "Enviar seu trabalho"
+
+#. Resource IDs: (IDS_WS_SYNC_PULL_TITLE)
+msgid "Get what is new"
+msgstr "Receber o que há de novo"
+
+#. Resource IDs: (IDS_WS_SYNC_SUB)
+#, c-format
+msgid "Branch %s · server %s"
+msgstr "Ramo %s · servidor %s"
+
+#. Resource IDs: (IDS_WS_SYNC_COMPUTER)
+msgid "Your computer"
+msgstr "Seu computador"
+
+#. Resource IDs: (IDS_WS_SYNC_CHECKING)
+msgid "Checking the server..."
+msgstr "Conferindo o servidor..."
+
+#. Resource IDs: (IDS_WS_SYNC_TOSEND)
+msgid "What will be sent"
+msgstr "O que vai ser enviado"
+
+#. Resource IDs: (IDS_WS_SYNC_TORECEIVE)
+msgid "What is new on the server"
+msgstr "O que há de novo no servidor"
+
+#. Resource IDs: (IDS_WS_SYNC_SEND_BTN)
+#, c-format
+msgid "Send %d commits"
+msgstr "Enviar %d commits"
+
+#. Resource IDs: (IDS_WS_SYNC_SEND_BTN1)
+msgid "Send 1 commit"
+msgstr "Enviar 1 commit"
+
+#. Resource IDs: (IDS_WS_SYNC_RECV_BTN)
+#, c-format
+msgid "Receive %d commits"
+msgstr "Receber %d commits"
+
+#. Resource IDs: (IDS_WS_SYNC_RECV_BTN1)
+msgid "Receive 1 commit"
+msgstr "Receber 1 commit"
+
+#. Resource IDs: (IDS_WS_SYNC_RECEIVING)
+msgid "Receiving..."
+msgstr "Recebendo..."
+
+#. Resource IDs: (IDS_WS_SYNC_NOTHING_SEND)
+msgid "Everything is already on the server!"
+msgstr "Tudo já está no servidor!"
+
+#. Resource IDs: (IDS_WS_SYNC_NOTHING_RECV)
+msgid "You already have everything!"
+msgstr "Você já tem tudo!"
+
+#. Resource IDs: (IDS_WS_SYNC_NOTHING_SUB)
+msgid "There is nothing to do here right now."
+msgstr "Não há nada para fazer aqui agora."
+
+#. Resource IDs: (IDS_WS_SYNC_NEWBRANCH)
+msgid "This branch is not on the server yet. Sending creates it there."
+msgstr "Este ramo ainda não está no servidor. Ao enviar, ele é criado lá."
+
+#. Resource IDs: (IDS_WS_SYNC_BEHIND)
+#, c-format
+msgid "The server has %d new commits that you don't have yet. Receive them first, then send."
+msgstr "O servidor tem %d commits novos que você ainda não tem. Receba primeiro e depois envie."
+
+#. Resource IDs: (IDS_WS_SYNC_GOTORECEIVE)
+msgid "Receive first"
+msgstr "Receber primeiro"
+
+#. Resource IDs: (IDS_WS_SYNC_DIVERGED)
+#, c-format
+msgid "You also have %d commits that are not on the server. Git will join both stories (merge)."
+msgstr "Você também tem %d commits que não estão no servidor. O Git vai juntar as duas histórias (combinar)."
+
+#. Resource IDs: (IDS_WS_SYNC_DIRTY)
+msgid "You have changes that are not saved. Usually that is fine; if Git complains, save them with Commit or put them aside with Stash first."
+msgstr "Você tem mudanças ainda não salvas. Normalmente não tem problema; se o Git reclamar, salve com Submeter ou guarde com Reservar antes."
+
+#. Resource IDs: (IDS_WS_SYNC_NOREMOTE)
+msgid "This project is not connected to any server yet."
+msgstr "Este projeto ainda não está ligado a nenhum servidor."
+
+#. Resource IDs: (IDS_WS_SYNC_DETACHED)
+msgid "You are not on a branch right now. Switch to a branch first."
+msgstr "Você não está em nenhum ramo agora. Troque para um ramo primeiro."
+
+#. Resource IDs: (IDS_WS_SYNC_NOTONSERVER)
+msgid "This branch is not on the server, so there is nothing to receive."
+msgstr "Este ramo não está no servidor, então não há nada para receber."
+
+#. Resource IDs: (IDS_WS_SYNC_FAIL_TITLE)
+msgid "Something went wrong"
+msgstr "Algo deu errado"
+
+#. Resource IDs: (IDS_WS_SYNC_REJECTED)
+msgid "The server has new things that you don't have yet. Receive them first, then send again."
+msgstr "O servidor tem coisas novas que você ainda não tem. Receba primeiro e depois envie de novo."
+
+#. Resource IDs: (IDS_WS_SYNC_AUTH)
+msgid "The server did not let you in. Check your login or your key."
+msgstr "O servidor não deixou você entrar. Confira seu login ou sua chave."
+
+#. Resource IDs: (IDS_WS_SYNC_NETWORK)
+msgid "Could not reach the server. Check your internet connection."
+msgstr "Não deu para chegar ao servidor. Confira sua internet."
+
+#. Resource IDs: (IDS_WS_SYNC_CONFLICT)
+msgid "Some files changed in the same lines here and on the server. Fix the conflicts (files with !) and then save."
+msgstr "Alguns arquivos mudaram nas mesmas linhas aqui e no servidor. Resolva os conflitos (arquivos com !) e depois salve."
+
+#. Resource IDs: (IDS_WS_SYNC_LOCALCHANGES)
+msgid "Your unsaved changes are in the way. Save them with Commit or put them aside with Stash, then try again."
+msgstr "Suas mudanças ainda não salvas estão no caminho. Salve com Submeter ou guarde com Reservar e tente de novo."
+
+#. Resource IDs: (IDS_WS_SYNC_GENERIC)
+msgid "Git could not finish. Read what it said below."
+msgstr "O Git não conseguiu terminar. Veja abaixo o que ele disse."
+
+#. Resource IDs: (IDS_WS_SYNC_DETAILS)
+msgid "What Git said:"
+msgstr "O que o Git disse:"
+
+#. Resource IDs: (IDS_WS_SYNC_SENT)
+#, c-format
+msgid "Sent! %d commits are on the server."
+msgstr "Enviado! %d commits estão no servidor."
+
+#. Resource IDs: (IDS_WS_SYNC_SENT1)
+msgid "Sent! 1 commit is on the server."
+msgstr "Enviado! 1 commit está no servidor."
+
+#. Resource IDs: (IDS_WS_SYNC_RECEIVED)
+#, c-format
+msgid "Done! %d new commits arrived."
+msgstr "Pronto! Chegaram %d commits novos."
+
+#. Resource IDs: (IDS_WS_SYNC_RECEIVED1)
+msgid "Done! 1 new commit arrived."
+msgstr "Pronto! Chegou 1 commit novo."
+
+#. Resource IDs: (IDS_WS_SYNC_ADV_TIP)
+msgid "The classic window, with every option"
+msgstr "A janela clássica, com todas as opções"
+
+#. Resource IDs: (IDS_WS_SYNC_MORE)
+#, c-format
+msgid "...and %d more"
+msgstr "...e mais %d"
+
+#. Resource IDs: (IDS_WS_SYNC_SETTINGS)
+msgid "Set up a server"
+msgstr "Configurar servidor"
+
+#. Resource IDs: (IDS_WS_SYNC_BEHIND1)
+msgid "The server has 1 new commit that you don't have yet. Receive it first, then send."
+msgstr "O servidor tem 1 commit novo que você ainda não tem. Receba primeiro e depois envie."
+
+#. Resource IDs: (IDS_WS_SYNC_DIVERGED1)
+msgid "You also have 1 commit that is not on the server. Git will join both stories (merge)."
+msgstr "Você também tem 1 commit que não está no servidor. O Git vai juntar as duas histórias (combinar)."
