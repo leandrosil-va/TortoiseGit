@@ -2367,6 +2367,41 @@
 #define IDS_WS_F_RESTORE_DONE           18291
 #define IDS_WS_F_NOTBEFORE              18292
 #define IDS_WS_F_ERROR                  18293
+#define IDS_WS_SAVE_TITLE               18294
+#define IDS_WS_SAVE_SUB                 18295
+#define IDS_WS_SAVE_BACK                18296
+#define IDS_WS_SAVE_ADVANCED            18297
+#define IDS_WS_SAVE_ADVANCED_TIP        18298
+#define IDS_WS_SAVE_STEP1               18299
+#define IDS_WS_SAVE_PICKED              18300
+#define IDS_WS_SAVE_ALL                 18301
+#define IDS_WS_SAVE_STEP2               18302
+#define IDS_WS_SAVE_PICKFILE            18303
+#define IDS_WS_SAVE_BINARY              18304
+#define IDS_WS_SAVE_NODIFF              18305
+#define IDS_WS_SAVE_FOLDER              18306
+#define IDS_WS_SAVE_TRUNCATED           18307
+#define IDS_WS_SAVE_LINE                18308
+#define IDS_WS_SAVE_OPENDIFF            18309
+#define IDS_WS_SAVE_STEP3               18310
+#define IDS_WS_SAVE_CUE                 18311
+#define IDS_WS_SAVE_DETAILS             18312
+#define IDS_WS_SAVE_BTN                 18313
+#define IDS_WS_SAVE_BTN1                18314
+#define IDS_WS_SAVE_PUSH                18315
+#define IDS_WS_SAVE_PUSH_TIP            18316
+#define IDS_WS_SAVING                   18317
+#define IDS_WS_SAVE_NEEDMSG             18318
+#define IDS_WS_SAVE_NEEDFILE            18319
+#define IDS_WS_SAVE_CONFLICTS           18320
+#define IDS_WS_SAVE_MERGING             18321
+#define IDS_WS_SAVE_DONE                18322
+#define IDS_WS_SAVE_DONE1               18323
+#define IDS_WS_SAVE_FAIL                18324
+#define IDS_WS_SAVE_NOTHING             18325
+#define IDS_WS_SAVE_NONAME              18326
+#define IDS_WS_SAVE_HINT                18327
+#define IDS_WS_SAVE_LONG                18328
 
 // Next default values for new objects
 // 

@@ -103,6 +103,44 @@ namespace Workspace
 		std::vector<FileChange> files;
 		bool failed = false;
 	};
+
+	/// one line of the "what changed" preview of the Save page
+	struct DiffLine
+	{
+		enum Kind : BYTE { Context, Added, Removed, Hunk, Note };
+		Kind kind = Context;
+		int oldNo = 0;
+		int newNo = 0;
+		CString text;
+	};
+
+	struct DiffResult
+	{
+		int generation = 0;
+		CString path;
+		std::vector<DiffLine> lines;
+		int added = 0;
+		int deleted = 0;
+		bool binary = false;
+		bool folder = false;
+		bool truncated = false;
+	};
+
+	struct SaveResult
+	{
+		bool ok = false;
+		bool push = false;
+		int files = 0;
+		CString hash;
+		CString output;
+	};
+
+	/// a file on the Save page, with its checkbox
+	struct SaveFile
+	{
+		FileChange change;
+		bool checked = true;
+	};
 }
 
 /**
@@ -147,6 +185,11 @@ protected:
 	afx_msg void OnDestroy();
 	afx_msg LRESULT OnLoaded(WPARAM wParam, LPARAM lParam);
 	afx_msg LRESULT OnDetails(WPARAM wParam, LPARAM lParam);
+	afx_msg LRESULT OnDiffLoaded(WPARAM wParam, LPARAM lParam);
+	afx_msg LRESULT OnSaved(WPARAM wParam, LPARAM lParam);
+	afx_msg HBRUSH OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor);
+	afx_msg void OnEditChange();
+	afx_msg void OnEditFocus();
 
 	DECLARE_MESSAGE_MAP()
 
@@ -156,7 +199,9 @@ private:
 		None, Repo, OpenFolder, Learn, ClassicLog, Settings, Refresh,
 		Action, Help, Row, File, PopWatch, PopDo, PopClose, Popover,
 		CreateRepo, Clone, ScrollThumb, ScrollTrack, CopyHash,
-		ActivityBar, FileDiff, FileUndo, FileMore, CommitAction
+		ActivityBar, FileDiff, FileUndo, FileMore, CommitAction,
+		// Save page
+		SvBack, SvAdvanced, SvFile, SvCheck, SvCheckAll, SvSave, SvSavePush, SvOpenDiff, SvUndo, SvCounter
 	};
 	/// buttons of the details panel (HitKind::CommitAction)
 	enum CommitButton { CB_VIEW, CB_REVERT, CB_RESET, CB_MORE, CB_UNDOALL };
@@ -207,6 +252,31 @@ private:
 	void UpdateHighlight(bool animate);
 	int HighlightAlpha(int seg, float t) const;
 
+	// Save page: a friendly replacement of the commit window inside the Workspace
+	void OpenSavePage();
+	void CloseSavePage();
+	void SyncSaveFiles();
+	void SelectSaveFile(int index, bool ensureVisible);
+	void ToggleSaveFile(int index);
+	void ToggleAllSaveFiles();
+	void RequestDiff();
+	void SaveChanges(bool push);
+	void SaveFileAction(int index, bool undo);
+	void ShowSaveFileMenu(int index, CPoint screen);
+	int CheckedSaveFiles() const;
+	bool SaveHasConflicts() const;
+	CString SaveSubject() const;
+	void LayoutSavePage();
+	void UpdateSaveEdits();
+	void UpdateEditFont();
+	void DrawSavePage(Gdiplus::Graphics& g, const Palette& pal);
+	void DrawSaveList(Gdiplus::Graphics& g, const Palette& pal);
+	void DrawSaveDiff(Gdiplus::Graphics& g, const Palette& pal);
+	void DrawSaveMessage(Gdiplus::Graphics& g, const Palette& pal);
+	void DrawStepTitle(Gdiplus::Graphics& g, const Palette& pal, float x, float y, int step, const CString& text, const Gdiplus::Color& color);
+	void DrawCheckbox(Gdiplus::Graphics& g, const Palette& pal, const Gdiplus::RectF& rc, bool checked, bool hot, bool disabled);
+	void DrawStatusBadge(Gdiplus::Graphics& g, const Gdiplus::RectF& rc, wchar_t status);
+
 	// drawing
 	Palette GetPalette() const;
 	Gdiplus::Color Deep(const Gdiplus::Color& c) const;
@@ -231,7 +301,7 @@ private:
 	void DrawLoading(Gdiplus::Graphics& g, const Palette& pal);
 	void DrawPopover(Gdiplus::Graphics& g, const Palette& pal, const CRect& client);
 	void DrawOverlays(Gdiplus::Graphics& g, const Palette& pal, const CRect& client);
-	float DrawSmallButton(Gdiplus::Graphics& g, const Palette& pal, float x, float y, wchar_t glyph, const CString& text, const Gdiplus::Color& color, bool hot, int index);
+	float DrawSmallButton(Gdiplus::Graphics& g, const Palette& pal, float x, float y, wchar_t glyph, const CString& text, const Gdiplus::Color& color, bool hot, int index, HitKind kind = HitKind::CommitAction, const CRect* clip = nullptr);
 	void SetTooltip(const Gdiplus::RectF& anchor, const CString& title, const CString& sub = CString());
 	void DrawActionIcon(Gdiplus::Graphics& g, int action, const Gdiplus::RectF& rc, const Gdiplus::Color& color);
 	void DrawGlyph(Gdiplus::Graphics& g, wchar_t glyph, const Gdiplus::RectF& rc, const Gdiplus::Color& color, float emSize);
@@ -308,6 +378,36 @@ private:
 	Gdiplus::RectF m_tipAnchor;
 	CString m_tipTitle;
 	CString m_tipSub;
+
+	// Save page
+	bool m_bSaveOpen = false;
+	ULONGLONG m_saveOpenedAt = 0;
+	std::vector<Workspace::SaveFile> m_saveFiles;
+	int m_saveSel = -1;
+	float m_saveListScroll = 0.0f;
+	float m_saveListContent = 0.0f;
+	float m_diffScroll = 0.0f;
+	float m_diffContent = 0.0f;
+	int m_diffGeneration = 0;
+	bool m_bDiffLoading = false;
+	std::unique_ptr<Workspace::DiffResult> m_diff;
+	bool m_bSaving = false;
+	bool m_bMerging = false;
+	CString m_sUserName;
+	CString m_sUserEmail;
+	CEdit m_editSubject;
+	CEdit m_editBody;
+	CFont m_editFont;
+	CBrush m_editBrush;
+	COLORREF m_editBrushColor = CLR_INVALID;
+	CRect m_rcSaveTop;
+	CRect m_rcSaveList;
+	CRect m_rcSaveRows;
+	CRect m_rcSaveDiff;
+	CRect m_rcSaveLines;
+	CRect m_rcSaveMsg;
+	CRect m_rcSubjectFrame;
+	CRect m_rcBodyFrame;
 
 	std::vector<Hit> m_hits;
 	Hit m_hot;

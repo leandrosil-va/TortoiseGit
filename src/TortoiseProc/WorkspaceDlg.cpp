@@ -45,6 +45,13 @@ namespace
 {
 constexpr UINT WM_WS_LOADED = WM_APP + 0x61;
 constexpr UINT WM_WS_DETAILS = WM_APP + 0x62;
+constexpr UINT WM_WS_DIFF = WM_APP + 0x63;
+constexpr UINT WM_WS_SAVED = WM_APP + 0x64;
+constexpr UINT IDC_WS_SUBJECT = 0x5101;
+constexpr UINT IDC_WS_BODY = 0x5102;
+constexpr int MAX_DIFF_LINES = 4000;
+constexpr DWORD MAX_PREVIEW_BYTES = 512 * 1024;
+constexpr int SUBJECT_LIMIT = 72;
 constexpr UINT_PTR ANIM_TIMER = 1;
 constexpr UINT_PTR DETAIL_TIMER = 2;
 constexpr int MAX_COMMITS = 2000;
@@ -672,6 +679,317 @@ std::unique_ptr<DetailResult> LoadDetails(CGit& git, int generation, const CStri
 	return res;
 }
 
+// ---- Save page: preview of the changes and the commit itself ----
+
+CString QuoteArg(const CString& s)
+{
+	return L"\"" + s + L"\"";
+}
+
+CString CleanDiffText(CString line)
+{
+	line.TrimRight(L'\r');
+	line.Replace(L"\t", L"    ");
+	return line;
+}
+
+/// text of a file, UTF-8 or the ANSI code page
+CString DecodeText(const char* data, int len)
+{
+	if (len >= 3 && static_cast<BYTE>(data[0]) == 0xEF && static_cast<BYTE>(data[1]) == 0xBB && static_cast<BYTE>(data[2]) == 0xBF)
+	{
+		data += 3;
+		len -= 3;
+	}
+	if (len <= 0)
+		return CString();
+	UINT codePage = CP_UTF8;
+	DWORD flags = MB_ERR_INVALID_CHARS;
+	int n = MultiByteToWideChar(codePage, flags, data, len, nullptr, 0);
+	if (n <= 0)
+	{
+		codePage = CP_ACP;
+		flags = 0;
+		n = MultiByteToWideChar(codePage, flags, data, len, nullptr, 0);
+	}
+	CString s;
+	if (n > 0)
+	{
+		MultiByteToWideChar(codePage, flags, data, len, s.GetBuffer(n), n);
+		s.ReleaseBuffer(n);
+	}
+	return s;
+}
+
+bool WriteUtf8File(const CString& path, const CString& text, bool nulSeparated = false)
+{
+	CStringA data;
+	if (!text.IsEmpty())
+	{
+		const int n = WideCharToMultiByte(CP_UTF8, 0, text, text.GetLength(), nullptr, 0, nullptr, nullptr);
+		WideCharToMultiByte(CP_UTF8, 0, text, text.GetLength(), data.GetBuffer(n), n, nullptr, nullptr);
+		data.ReleaseBuffer(n);
+	}
+	if (nulSeparated)
+	{
+		// git reads NUL separated paths (--pathspec-file-nul)
+		const int len = data.GetLength();
+		char* p = data.GetBuffer(len);
+		for (int i = 0; i < len; ++i)
+		{
+			if (p[i] == '\n')
+				p[i] = '\0';
+		}
+		data.ReleaseBufferSetLength(len);
+	}
+	const HANDLE h = CreateFile(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, nullptr);
+	if (h == INVALID_HANDLE_VALUE)
+		return false;
+	DWORD written = 0;
+	const BOOL ok = WriteFile(h, static_cast<LPCSTR>(data), static_cast<DWORD>(data.GetLength()), &written, nullptr);
+	CloseHandle(h);
+	return ok && written == static_cast<DWORD>(data.GetLength());
+}
+
+CString NewTempFile()
+{
+	wchar_t dir[MAX_PATH + 1] = {};
+	wchar_t file[MAX_PATH + 1] = {};
+	if (!GetTempPath(_countof(dir), dir) || !GetTempFileName(dir, L"tgw", 0, file))
+		return CString();
+	return file;
+}
+
+/// a whole file as "added" lines (new files and repositories without commits)
+void AddFileAsNew(DiffResult& res, const CString& fullPath)
+{
+	const HANDLE h = CreateFile(fullPath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	if (h == INVALID_HANDLE_VALUE)
+		return;
+	LARGE_INTEGER size{};
+	GetFileSizeEx(h, &size);
+	const DWORD toRead = static_cast<DWORD>((std::min)(size.QuadPart, static_cast<LONGLONG>(MAX_PREVIEW_BYTES)));
+	std::string data(toRead, '\0');
+	DWORD read = 0;
+	if (toRead > 0)
+		ReadFile(h, data.data(), toRead, &read, nullptr);
+	CloseHandle(h);
+	data.resize(read);
+	res.truncated = size.QuadPart > MAX_PREVIEW_BYTES;
+	if (data.find('\0') != std::string::npos)
+	{
+		res.binary = true;
+		return;
+	}
+	auto lines = Split(DecodeText(data.data(), static_cast<int>(data.size())), L'\n');
+	if (!lines.empty() && lines.back().IsEmpty())
+		lines.pop_back();
+	int no = 0;
+	for (const auto& line : lines)
+	{
+		if (static_cast<int>(res.lines.size()) >= MAX_DIFF_LINES)
+		{
+			res.truncated = true;
+			break;
+		}
+		DiffLine d;
+		d.kind = DiffLine::Added;
+		d.newNo = ++no;
+		d.text = CleanDiffText(line);
+		res.lines.push_back(std::move(d));
+		++res.added;
+	}
+}
+
+std::unique_ptr<DiffResult> LoadWorkingDiff(CGit& git, int generation, const FileChange& f, bool hasHead)
+{
+	auto res = std::make_unique<DiffResult>();
+	res->generation = generation;
+	res->path = f.path;
+
+	CString out;
+	if (f.status == L'?' && f.path.Right(1) == L"/")
+	{
+		// a new folder: list what is inside
+		res->folder = true;
+		if (git.Run(L"git.exe --literal-pathspecs -c core.quotepath=false ls-files --others --exclude-standard -- " + QuoteArg(f.path), &out, CP_UTF8) == 0)
+		{
+			for (const auto& line : Lines(out))
+			{
+				if (static_cast<int>(res->lines.size()) >= MAX_DIFF_LINES)
+				{
+					res->truncated = true;
+					break;
+				}
+				DiffLine d;
+				d.kind = DiffLine::Note;
+				d.text = Unquote(line);
+				res->lines.push_back(std::move(d));
+				++res->added;
+			}
+		}
+		return res;
+	}
+
+	if (f.status == L'?' || !hasHead)
+	{
+		CString full = git.m_CurrentDir;
+		full.TrimRight(L'\\');
+		CString rel = f.path;
+		rel.Replace(L'/', L'\\');
+		AddFileAsNew(*res, full + L'\\' + rel);
+		return res;
+	}
+
+	CString cmd = L"git.exe --literal-pathspecs -c core.quotepath=false diff HEAD --no-color --no-ext-diff -M -U3 --";
+	if (!f.oldPath.IsEmpty())
+		cmd += L" " + QuoteArg(f.oldPath);
+	cmd += L" " + QuoteArg(f.path);
+	if (git.Run(cmd, &out, CP_UTF8) != 0)
+	{
+		DiffLine d;
+		d.kind = DiffLine::Hunk;
+		d.text = out.Trim();
+		res->lines.push_back(d);
+		return res;
+	}
+
+	bool inHunk = false;
+	int oldNo = 0;
+	int newNo = 0;
+	for (const auto& raw : Split(out, L'\n'))
+	{
+		const CString line = CleanDiffText(raw);
+		if (CStringUtils::StartsWith(line, L"@@"))
+		{
+			inHunk = true;
+			DiffLine d;
+			d.kind = DiffLine::Hunk;
+			const int minus = line.Find(L'-');
+			const int plus = line.Find(L" +");
+			oldNo = minus >= 0 ? _wtoi(line.Mid(minus + 1)) : 0;
+			newNo = plus >= 0 ? _wtoi(line.Mid(plus + 2)) : 0;
+			d.newNo = newNo;
+			const int end = line.Find(L"@@", 2);
+			if (end > 0)
+				d.text = line.Mid(end + 2).Trim();
+			res->lines.push_back(std::move(d));
+			continue;
+		}
+		if (CStringUtils::StartsWith(line, L"diff --git"))
+		{
+			inHunk = false;
+			continue;
+		}
+		if (!inHunk)
+		{
+			if (CStringUtils::StartsWith(line, L"Binary files") || CStringUtils::StartsWith(line, L"GIT binary patch"))
+				res->binary = true;
+			continue;
+		}
+		if (line.IsEmpty() || line[0] == L'\\')
+			continue;
+		if (static_cast<int>(res->lines.size()) >= MAX_DIFF_LINES)
+		{
+			res->truncated = true;
+			break;
+		}
+		DiffLine d;
+		d.text = line.Mid(1);
+		switch (line[0])
+		{
+		case L'+':
+			d.kind = DiffLine::Added;
+			d.newNo = newNo++;
+			++res->added;
+			break;
+		case L'-':
+			d.kind = DiffLine::Removed;
+			d.oldNo = oldNo++;
+			++res->deleted;
+			break;
+		default:
+			d.kind = DiffLine::Context;
+			d.oldNo = oldNo++;
+			d.newNo = newNo++;
+			break;
+		}
+		res->lines.push_back(std::move(d));
+	}
+	return res;
+}
+
+/// commits the chosen files; only plain git commands, the same ones you would type
+std::unique_ptr<SaveResult> RunSave(CGit& git, const CString& message, const std::vector<CString>& paths, const std::vector<CString>& untracked, bool merging, bool push, int files)
+{
+	auto res = std::make_unique<SaveResult>();
+	res->push = push;
+	res->files = files;
+
+	const CString msgFile = NewTempFile();
+	const CString pathFile = NewTempFile();
+	const CString newFile = NewTempFile();
+	auto cleanup = [&]() {
+		for (const auto& f : { msgFile, pathFile, newFile })
+		{
+			if (!f.IsEmpty())
+				DeleteFile(f);
+		}
+	};
+	if (msgFile.IsEmpty() || pathFile.IsEmpty() || newFile.IsEmpty() || !WriteUtf8File(msgFile, message))
+	{
+		res->output = L"Could not write a temporary file.";
+		cleanup();
+		return res;
+	}
+
+	CString out;
+	CString err;
+	auto run = [&](const CString& cmd) {
+		out.Empty();
+		err.Empty();
+		const bool ok = git.Run(cmd, &out, &err, CP_UTF8) == 0;
+		CString text = out.Trim();
+		if (!err.Trim().IsEmpty())
+			text += (text.IsEmpty() ? L"" : L"\n") + err.Trim();
+		res->output = text;
+		return ok;
+	};
+	auto joined = [](const std::vector<CString>& list) {
+		CString s;
+		for (const auto& p : list)
+			s += p + L"\n";
+		return s;
+	};
+
+	bool ok = true;
+	if (merging)
+	{
+		// a merge is finished as a whole
+		ok = run(L"git.exe add -A");
+		if (ok)
+			ok = run(L"git.exe commit -F " + QuoteArg(msgFile));
+	}
+	else
+	{
+		if (!untracked.empty())
+		{
+			ok = WriteUtf8File(newFile, joined(untracked), true) && run(L"git.exe --literal-pathspecs add --pathspec-from-file=" + QuoteArg(newFile) + L" --pathspec-file-nul");
+		}
+		if (ok)
+			ok = WriteUtf8File(pathFile, joined(paths), true) && run(L"git.exe --literal-pathspecs commit -F " + QuoteArg(msgFile) + L" --pathspec-from-file=" + QuoteArg(pathFile) + L" --pathspec-file-nul");
+	}
+	res->ok = ok;
+	if (ok)
+	{
+		CString hash;
+		if (git.Run(L"git.exe rev-parse HEAD", &hash, CP_UTF8) == 0)
+			res->hash = hash.Trim();
+	}
+	cleanup();
+	return res;
+}
+
 // ---- drawing helpers ----
 
 float Clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
@@ -825,6 +1143,15 @@ void DrawMiniGraph(Gdiplus::Graphics& g, const RectF& rc, const Color& c, int ki
 	StrokeCircle(g, side, r, c, pen.GetWidth());
 }
 
+/// background of the text boxes; in dark mode the theme paints edit controls itself
+template <typename P>
+Color FieldColor(const P& pal)
+{
+	if (pal.dark)
+		return FromCOLORREF(CTheme::darkBkColor);
+	return pal.bg;
+}
+
 void SetupGraphics(Gdiplus::Graphics& g)
 {
 	g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
@@ -860,6 +1187,15 @@ BEGIN_MESSAGE_MAP(CWorkspaceDlg, CResizableStandAloneDialog)
 	ON_WM_DESTROY()
 	ON_MESSAGE(WM_WS_LOADED, &CWorkspaceDlg::OnLoaded)
 	ON_MESSAGE(WM_WS_DETAILS, &CWorkspaceDlg::OnDetails)
+	ON_MESSAGE(WM_WS_DIFF, &CWorkspaceDlg::OnDiffLoaded)
+	ON_MESSAGE(WM_WS_SAVED, &CWorkspaceDlg::OnSaved)
+	ON_WM_CTLCOLOR()
+	ON_EN_CHANGE(IDC_WS_SUBJECT, &CWorkspaceDlg::OnEditChange)
+	ON_EN_CHANGE(IDC_WS_BODY, &CWorkspaceDlg::OnEditChange)
+	ON_EN_SETFOCUS(IDC_WS_SUBJECT, &CWorkspaceDlg::OnEditFocus)
+	ON_EN_SETFOCUS(IDC_WS_BODY, &CWorkspaceDlg::OnEditFocus)
+	ON_EN_KILLFOCUS(IDC_WS_SUBJECT, &CWorkspaceDlg::OnEditFocus)
+	ON_EN_KILLFOCUS(IDC_WS_BODY, &CWorkspaceDlg::OnEditFocus)
 END_MESSAGE_MAP()
 
 BOOL CWorkspaceDlg::OnInitDialog()
@@ -880,6 +1216,13 @@ BOOL CWorkspaceDlg::OnInitDialog()
 		}
 	}
 	UpdateFonts();
+
+	// text boxes of the Save page (hidden until it opens)
+	ModifyStyle(0, WS_CLIPCHILDREN);
+	m_editSubject.CreateEx(0, L"EDIT", nullptr, WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL, CRect(0, 0, 0, 0), this, IDC_WS_SUBJECT);
+	m_editBody.CreateEx(0, L"EDIT", nullptr, WS_CHILD | WS_TABSTOP | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN, CRect(0, 0, 0, 0), this, IDC_WS_BODY);
+	m_editSubject.SetCueBanner(LoadStr(IDS_WS_SAVE_CUE), TRUE);
+	UpdateEditFont();
 
 	SetMinTrackSize(CSize(SI(1000), SI(640)));
 	EnableSaveRestore(L"WorkspaceDlg");
@@ -927,11 +1270,17 @@ void CWorkspaceDlg::OnDestroy()
 	KillTimer(ANIM_TIMER);
 	KillTimer(DETAIL_TIMER);
 	++m_generation; // results that still arrive are ignored
+	++m_diffGeneration;
 	CResizableStandAloneDialog::OnDestroy();
 }
 
 void CWorkspaceDlg::OnCancel()
 {
+	if (m_bSaveOpen)
+	{
+		CloseSavePage();
+		return;
+	}
 	if (m_popAction >= 0)
 	{
 		m_popAction = -1;
@@ -1044,6 +1393,11 @@ Color CWorkspaceDlg::Soft(const Color& c) const
 void CWorkspaceDlg::SetTheme(bool bDark)
 {
 	CResizableStandAloneDialog::SetTheme(bDark);
+	if (m_editSubject.GetSafeHwnd())
+	{
+		m_editSubject.Invalidate();
+		m_editBody.Invalidate();
+	}
 	Invalidate(FALSE);
 }
 
@@ -1104,6 +1458,8 @@ void CWorkspaceDlg::OpenRepo(const CString& path)
 	if (p.GetLength() == 2 && p[1] == L':')
 		p += L'\\';
 
+	if (m_bSaveOpen)
+		CloseSavePage();
 	m_popAction = -1;
 	m_data.reset();
 	m_sel = -1;
@@ -1265,6 +1621,8 @@ LRESULT CWorkspaceDlg::OnLoaded(WPARAM /*wParam*/, LPARAM lParam)
 	ClampScroll();
 	if (firstLoad)
 		m_scroll = m_scrollTarget = 0.0f;
+	if (m_bSaveOpen)
+		SyncSaveFiles();
 	RequestDetails();
 	StartAnimation();
 	Invalidate(FALSE);
@@ -1369,6 +1727,11 @@ void CWorkspaceDlg::DoAction(int action)
 	if (action < 0 || action >= ACTION_COUNT || m_sRepo.IsEmpty())
 		return;
 	m_popAction = -1;
+	if (action == ACTION_COMMIT && m_state == State::Ready)
+	{
+		OpenSavePage();
+		return;
+	}
 	RunProc(actions[action].command, m_sRepo);
 	Invalidate(FALSE);
 }
@@ -1883,8 +2246,12 @@ bool CWorkspaceDlg::NeedsAnimation() const
 		return true;
 	if (!m_toast.IsEmpty() && now - m_toastAt < 4200)
 		return true;
+	if (m_bSaving || (m_bSaveOpen && m_bDiffLoading))
+		return true;
 	if (m_bReduceMotion)
 		return false;
+	if (m_bSaveOpen && now - m_saveOpenedAt < 320)
+		return true;
 	if (m_data && now - m_loadedAt < 4900)
 		return true;
 	if (now - m_hlAt < 300)
@@ -1916,6 +2283,7 @@ void CWorkspaceDlg::OnTimer(UINT_PTR nIDEvent)
 			if (std::fabs(m_scrollTarget - m_scroll) <= 0.5f)
 				m_scroll = m_scrollTarget;
 		}
+		UpdateSaveEdits();
 		if (!NeedsAnimation())
 		{
 			KillTimer(ANIM_TIMER);
@@ -1932,6 +2300,60 @@ void CWorkspaceDlg::OnTimer(UINT_PTR nIDEvent)
 
 BOOL CWorkspaceDlg::PreTranslateMessage(MSG* pMsg)
 {
+	if (m_bSaveOpen && pMsg->message == WM_KEYDOWN)
+	{
+		const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+		const HWND focus = ::GetFocus();
+		const bool inEdit = focus == m_editSubject.GetSafeHwnd() || focus == m_editBody.GetSafeHwnd();
+		switch (pMsg->wParam)
+		{
+		case VK_RETURN:
+			if (ctrl)
+			{
+				SaveChanges(false);
+				return TRUE;
+			}
+			if (focus == m_editSubject.GetSafeHwnd())
+			{
+				m_editBody.SetFocus();
+				return TRUE;
+			}
+			break;
+		case VK_ESCAPE:
+			CloseSavePage();
+			return TRUE;
+		case VK_F5:
+			Reload(true);
+			return TRUE;
+		case 'A':
+			if (ctrl && inEdit)
+			{
+				::SendMessage(focus, EM_SETSEL, 0, -1);
+				return TRUE;
+			}
+			break;
+		default:
+			break;
+		}
+		if (!inEdit)
+		{
+			switch (pMsg->wParam)
+			{
+			case VK_UP:
+				SelectSaveFile(m_saveSel - 1, true);
+				return TRUE;
+			case VK_DOWN:
+				SelectSaveFile(m_saveSel + 1, true);
+				return TRUE;
+			case VK_SPACE:
+				ToggleSaveFile(m_saveSel);
+				return TRUE;
+			default:
+				break;
+			}
+		}
+		return CResizableStandAloneDialog::PreTranslateMessage(pMsg);
+	}
 	if (pMsg->message == WM_KEYDOWN)
 	{
 		const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
@@ -2238,6 +2660,35 @@ void CWorkspaceDlg::OnLButtonUp(UINT nFlags, CPoint point)
 			break;
 		}
 		break;
+	case HitKind::SvBack:
+		CloseSavePage();
+		break;
+	case HitKind::SvAdvanced:
+		CloseSavePage();
+		RunProc(L"commit", m_sRepo);
+		break;
+	case HitKind::SvFile:
+		SetFocus();
+		SelectSaveFile(hit.index, false);
+		break;
+	case HitKind::SvCheck:
+		ToggleSaveFile(hit.index);
+		break;
+	case HitKind::SvCheckAll:
+		ToggleAllSaveFiles();
+		break;
+	case HitKind::SvSave:
+		SaveChanges(false);
+		break;
+	case HitKind::SvSavePush:
+		SaveChanges(true);
+		break;
+	case HitKind::SvOpenDiff:
+		SaveFileAction(hit.index < 0 ? m_saveSel : hit.index, false);
+		break;
+	case HitKind::SvUndo:
+		SaveFileAction(hit.index, true);
+		break;
 	default:
 		break;
 	}
@@ -2246,6 +2697,29 @@ void CWorkspaceDlg::OnLButtonUp(UINT nFlags, CPoint point)
 
 void CWorkspaceDlg::OnContextMenu(CWnd* /*pWnd*/, CPoint point)
 {
+	if (m_bSaveOpen)
+	{
+		int index = -1;
+		if (point.x == -1 && point.y == -1)
+		{
+			index = m_saveSel;
+			point = CPoint(m_rcSaveRows.left + SI(80), m_rcSaveRows.top + SI(22));
+			ClientToScreen(&point);
+		}
+		else
+		{
+			CPoint client = point;
+			ScreenToClient(&client);
+			if (const Hit* pHit = HitTest(client); pHit && (pHit->kind == HitKind::SvFile || pHit->kind == HitKind::SvCheck || pHit->kind == HitKind::SvUndo || (pHit->kind == HitKind::SvOpenDiff && pHit->index >= 0)))
+				index = pHit->index;
+		}
+		if (index >= 0)
+		{
+			SelectSaveFile(index, false);
+			ShowSaveFileMenu(index, point);
+		}
+		return;
+	}
 	CPoint client = point;
 	Hit hit;
 	if (point.x == -1 && point.y == -1)
@@ -2301,6 +2775,22 @@ BOOL CWorkspaceDlg::OnMouseWheel(UINT nFlags, short zDelta, CPoint pt)
 	CPoint client = pt;
 	ScreenToClient(&client);
 	const float steps = static_cast<float>(zDelta) / WHEEL_DELTA;
+	if (m_bSaveOpen)
+	{
+		if (m_rcSaveList.PtInRect(client))
+		{
+			const float maxScroll = (std::max)(0.0f, m_saveListContent - m_rcSaveRows.Height());
+			m_saveListScroll = std::clamp(m_saveListScroll - steps * S(88.0f), 0.0f, maxScroll);
+			Invalidate(FALSE);
+		}
+		else if (m_rcSaveDiff.PtInRect(client))
+		{
+			const float maxScroll = (std::max)(0.0f, m_diffContent - m_rcSaveLines.Height());
+			m_diffScroll = std::clamp(m_diffScroll - steps * S(60.0f), 0.0f, maxScroll);
+			Invalidate(FALSE);
+		}
+		return TRUE;
+	}
 	if (m_popAction >= 0 && m_rcPopover.PtInRect(client))
 		return TRUE;
 	if (m_rcDetails.PtInRect(client) && m_state == State::Ready)
@@ -2369,7 +2859,10 @@ void CWorkspaceDlg::OnSize(UINT nType, int cx, int cy)
 		return;
 	const float scale = CDPIAware::Instance().GetDPI(GetSafeHwnd()) / 96.0f;
 	if (scale > 0.0f && std::fabs(scale - m_scale) > 0.001f)
+	{
 		UpdateFonts();
+		UpdateEditFont();
+	}
 	Layout();
 	ClampScroll();
 	Invalidate(FALSE);
@@ -2406,6 +2899,9 @@ void CWorkspaceDlg::Layout()
 	m_rcScrollbar = m_rcList;
 	m_rcScrollbar.left = m_rcList.right - SI(10);
 	m_rcScrollbar.right = m_rcList.right - SI(2);
+
+	LayoutSavePage();
+	UpdateSaveEdits();
 }
 
 void CWorkspaceDlg::OnPaint()
@@ -2430,7 +2926,7 @@ void CWorkspaceDlg::OnPaint()
 	memDC.SelectObject(pOld);
 }
 
-float CWorkspaceDlg::DrawSmallButton(Gdiplus::Graphics& g, const Palette& pal, float x, float y, wchar_t glyph, const CString& text, const Color& color, bool hot, int index)
+float CWorkspaceDlg::DrawSmallButton(Gdiplus::Graphics& g, const Palette& pal, float x, float y, wchar_t glyph, const CString& text, const Color& color, bool hot, int index, HitKind kind, const CRect* clip)
 {
 	const float h = S(30.0f);
 	const float textW = text.IsEmpty() ? 0.0f : MeasureWidth(g, text, m_fontSmallBold.get());
@@ -2445,8 +2941,8 @@ float CWorkspaceDlg::DrawSmallButton(Gdiplus::Graphics& g, const Palette& pal, f
 	else if (hot)
 		SetTooltip(rc, LoadStr(IDS_WS_ACT_MORE));
 	CRect hit = ToCRect(rc);
-	hit.IntersectRect(hit, m_rcDetails);
-	AddHit(hit, HitKind::CommitAction, index);
+	hit.IntersectRect(hit, clip ? *clip : m_rcDetails);
+	AddHit(hit, kind, index);
 	return w;
 }
 
@@ -2503,8 +2999,11 @@ void CWorkspaceDlg::DrawOverlays(Gdiplus::Graphics& g, const Palette& pal, const
 			const float textW = (std::min)(MeasureWidth(g, m_toast, m_fontItemBold.get()), bounds.Width * 0.6f);
 			const float w = textW + S(64.0f);
 			const float h = S(44.0f);
-			const float cx = ToRectF(m_rcMain).X + ToRectF(m_rcMain).Width / 2.0f;
-			const RectF rc(cx - w / 2.0f, bounds.GetBottom() - S(24.0f) - h * in, w, h);
+			// on the Save page the message sits above the text boxes, so it never covers the buttons
+			const RectF area = ToRectF(m_bSaveOpen ? m_rcSaveDiff : m_rcMain);
+			const float cx = area.X + area.Width / 2.0f;
+			const float bottom = m_bSaveOpen ? area.GetBottom() + S(30.0f) : bounds.GetBottom() - S(24.0f);
+			const RectF rc(cx - w / 2.0f, bottom - h * in, w, h);
 			const int a = static_cast<int>(255 * out);
 			FillRound(g, RectF(rc.X, rc.Y + S(3.0f), rc.Width, rc.Height), h / 2.0f, Color(static_cast<BYTE>(50 * out), 0, 0, 0));
 			FillRound(g, rc, h / 2.0f, Alpha(pal.card, a));
@@ -2537,6 +3036,11 @@ void CWorkspaceDlg::Render(Gdiplus::Graphics& g, const CRect& client)
 		DrawLoading(g, pal);
 		break;
 	case State::Ready:
+		if (m_bSaveOpen)
+		{
+			DrawSavePage(g, pal);
+			break;
+		}
 		DrawHeader(g, pal);
 		DrawActions(g, pal);
 		DrawHistory(g, pal);
@@ -3849,4 +4353,1018 @@ void CWorkspaceDlg::DrawPopover(Gdiplus::Graphics& g, const Palette& pal, const 
 	AddHit(ToCRect(closeRc), HitKind::PopClose);
 	AddHit(watch, HitKind::PopWatch);
 	AddHit(doIt, HitKind::PopDo);
+}
+
+// ---- Save page: choose the files, see what changed, tell what you did ----
+
+void CWorkspaceDlg::OpenSavePage()
+{
+	if (m_state != State::Ready || !m_data)
+		return;
+	if (m_data->wip.empty())
+	{
+		ShowToast(LoadStr(IDS_WS_SAVE_NOTHING));
+		return;
+	}
+	m_popAction = -1;
+	if (!m_bSaveOpen)
+	{
+		m_bSaveOpen = true;
+		m_saveOpenedAt = GetTickCount64();
+		m_saveFiles.clear();
+		m_saveSel = -1;
+		m_saveListScroll = 0.0f;
+		m_diffScroll = 0.0f;
+		m_diff.reset();
+	}
+	CString out;
+	m_bMerging = g_Git.Run(L"git.exe rev-parse -q --verify MERGE_HEAD", &out, CP_UTF8) == 0 && !out.Trim().IsEmpty();
+	m_sUserName = g_Git.GetUserName();
+	m_sUserEmail = g_Git.GetUserEmail();
+	m_hot = Hit();
+	SyncSaveFiles();
+	LayoutSavePage();
+	UpdateSaveEdits();
+	StartAnimation();
+	Invalidate(FALSE);
+}
+
+void CWorkspaceDlg::CloseSavePage()
+{
+	if (!m_bSaveOpen)
+		return;
+	m_bSaveOpen = false;
+	++m_diffGeneration;
+	m_bDiffLoading = false;
+	UpdateSaveEdits();
+	SetFocus();
+	m_hot = Hit();
+	Invalidate(FALSE);
+}
+
+void CWorkspaceDlg::SyncSaveFiles()
+{
+	std::map<CString, bool> checked;
+	for (const auto& s : m_saveFiles)
+		checked[s.change.path] = s.checked;
+	const CString selPath = m_saveSel >= 0 && m_saveSel < static_cast<int>(m_saveFiles.size()) ? m_saveFiles[m_saveSel].change.path : CString();
+
+	m_saveFiles.clear();
+	if (m_data)
+	{
+		for (const auto& f : m_data->wip)
+		{
+			SaveFile s;
+			s.change = f;
+			if (auto it = checked.find(f.path); it != checked.end())
+				s.checked = it->second;
+			if (m_bMerging)
+				s.checked = true;
+			m_saveFiles.push_back(s);
+		}
+	}
+	m_saveSel = -1;
+	for (int i = 0; i < static_cast<int>(m_saveFiles.size()); ++i)
+	{
+		if (m_saveFiles[i].change.path == selPath)
+		{
+			m_saveSel = i;
+			break;
+		}
+	}
+	if (m_saveSel < 0 && !m_saveFiles.empty())
+	{
+		m_saveSel = 0;
+		m_diffScroll = 0.0f;
+	}
+	RequestDiff();
+}
+
+void CWorkspaceDlg::SelectSaveFile(int index, bool ensureVisible)
+{
+	if (m_saveFiles.empty())
+		return;
+	index = std::clamp(index, 0, static_cast<int>(m_saveFiles.size()) - 1);
+	if (index != m_saveSel)
+	{
+		m_saveSel = index;
+		m_diffScroll = 0.0f;
+		m_diff.reset();
+		RequestDiff();
+	}
+	if (ensureVisible)
+	{
+		const float rh = S(44.0f);
+		const float top = index * rh;
+		const float height = static_cast<float>(m_rcSaveRows.Height());
+		if (top < m_saveListScroll)
+			m_saveListScroll = top;
+		else if (top + rh > m_saveListScroll + height)
+			m_saveListScroll = top + rh - height;
+	}
+	Invalidate(FALSE);
+}
+
+void CWorkspaceDlg::ToggleSaveFile(int index)
+{
+	if (m_bMerging || index < 0 || index >= static_cast<int>(m_saveFiles.size()))
+		return;
+	m_saveFiles[index].checked = !m_saveFiles[index].checked;
+	Invalidate(FALSE);
+}
+
+void CWorkspaceDlg::ToggleAllSaveFiles()
+{
+	if (m_bMerging || m_saveFiles.empty())
+		return;
+	const bool all = CheckedSaveFiles() == static_cast<int>(m_saveFiles.size());
+	for (auto& s : m_saveFiles)
+		s.checked = !all;
+	Invalidate(FALSE);
+}
+
+int CWorkspaceDlg::CheckedSaveFiles() const
+{
+	return static_cast<int>(std::count_if(m_saveFiles.cbegin(), m_saveFiles.cend(), [](const SaveFile& s) { return s.checked; }));
+}
+
+bool CWorkspaceDlg::SaveHasConflicts() const
+{
+	return std::any_of(m_saveFiles.cbegin(), m_saveFiles.cend(), [](const SaveFile& s) { return s.change.status == L'U'; });
+}
+
+CString CWorkspaceDlg::SaveSubject() const
+{
+	CString subject;
+	if (m_editSubject.GetSafeHwnd())
+		m_editSubject.GetWindowText(subject);
+	subject.Replace(L"\r", L"");
+	subject.Replace(L"\n", L" ");
+	return subject.Trim();
+}
+
+void CWorkspaceDlg::RequestDiff()
+{
+	if (m_saveSel < 0 || m_saveSel >= static_cast<int>(m_saveFiles.size()))
+	{
+		++m_diffGeneration;
+		m_diff.reset();
+		m_bDiffLoading = false;
+		Invalidate(FALSE);
+		return;
+	}
+	const FileChange f = m_saveFiles[m_saveSel].change;
+	if (m_diff && m_diff->path != f.path)
+	{
+		m_diff.reset();
+		m_diffScroll = 0.0f;
+	}
+	m_bDiffLoading = true;
+	const int generation = ++m_diffGeneration;
+	auto git = std::make_unique<CGit>();
+	git->m_IsUseGitDLL = false;
+	git->m_CurrentDir = m_sRepo;
+	const bool hasHead = m_data && m_data->hasHead;
+	const HWND hWnd = GetSafeHwnd();
+	std::thread([hWnd, generation, f, hasHead](std::unique_ptr<CGit> pGit) {
+		std::unique_ptr<DiffResult> res;
+		try
+		{
+			res = LoadWorkingDiff(*pGit, generation, f, hasHead);
+		}
+		catch (...)
+		{
+			res = std::make_unique<DiffResult>();
+			res->generation = generation;
+			res->path = f.path;
+		}
+		if (::PostMessage(hWnd, WM_WS_DIFF, 0, reinterpret_cast<LPARAM>(res.get())))
+			res.release();
+	}, std::move(git)).detach();
+	StartAnimation();
+	Invalidate(FALSE);
+}
+
+LRESULT CWorkspaceDlg::OnDiffLoaded(WPARAM /*wParam*/, LPARAM lParam)
+{
+	std::unique_ptr<DiffResult> res(reinterpret_cast<DiffResult*>(lParam));
+	if (!res || res->generation != m_diffGeneration)
+		return 0;
+	m_bDiffLoading = false;
+	m_diff = std::move(res);
+	Invalidate(FALSE);
+	return 0;
+}
+
+void CWorkspaceDlg::SaveChanges(bool push)
+{
+	if (m_bSaving || !m_bSaveOpen)
+		return;
+	if (SaveHasConflicts())
+	{
+		ShowToast(LoadStr(IDS_WS_SAVE_CONFLICTS), true);
+		return;
+	}
+	const int count = CheckedSaveFiles();
+	if (count == 0)
+	{
+		ShowToast(LoadStr(IDS_WS_SAVE_NEEDFILE), true);
+		return;
+	}
+	const CString subject = SaveSubject();
+	if (subject.IsEmpty())
+	{
+		ShowToast(LoadStr(IDS_WS_SAVE_NEEDMSG), true);
+		m_editSubject.SetFocus();
+		return;
+	}
+	CString body;
+	m_editBody.GetWindowText(body);
+	body.Replace(L"\r\n", L"\n");
+	body.Trim();
+	CString message = subject;
+	if (!body.IsEmpty())
+		message += L"\n\n" + body;
+	message += L"\n";
+
+	std::vector<CString> paths;
+	std::vector<CString> untracked;
+	for (const auto& s : m_saveFiles)
+	{
+		if (!s.checked)
+			continue;
+		paths.push_back(s.change.path);
+		if (!s.change.oldPath.IsEmpty())
+			paths.push_back(s.change.oldPath);
+		if (s.change.status == L'?')
+			untracked.push_back(s.change.path);
+	}
+
+	m_bSaving = true;
+	auto git = std::make_unique<CGit>();
+	git->m_IsUseGitDLL = false;
+	git->m_CurrentDir = m_sRepo;
+	const HWND hWnd = GetSafeHwnd();
+	const bool merging = m_bMerging;
+	std::thread([hWnd, message, paths, untracked, merging, push, count](std::unique_ptr<CGit> pGit) {
+		std::unique_ptr<SaveResult> res;
+		try
+		{
+			res = RunSave(*pGit, message, paths, untracked, merging, push, count);
+		}
+		catch (...)
+		{
+			res = std::make_unique<SaveResult>();
+			res->output = L"Unexpected error while saving.";
+		}
+		if (::PostMessage(hWnd, WM_WS_SAVED, 0, reinterpret_cast<LPARAM>(res.get())))
+			res.release();
+	}, std::move(git)).detach();
+	StartAnimation();
+	Invalidate(FALSE);
+}
+
+LRESULT CWorkspaceDlg::OnSaved(WPARAM /*wParam*/, LPARAM lParam)
+{
+	std::unique_ptr<SaveResult> res(reinterpret_cast<SaveResult*>(lParam));
+	m_bSaving = false;
+	if (!res)
+		return 0;
+	if (!res->ok)
+	{
+		Invalidate(FALSE);
+		CMessageBox::Show(GetSafeHwnd(), LoadStr(IDS_WS_SAVE_FAIL) + L"\n\n" + res->output, L"TortoiseGit", MB_OK | MB_ICONERROR);
+		Reload(true);
+		return 0;
+	}
+	m_editSubject.SetWindowText(L"");
+	m_editBody.SetWindowText(L"");
+	CloseSavePage();
+	ShowToast(res->files == 1 ? LoadStr(IDS_WS_SAVE_DONE1) : FormatStr(IDS_WS_SAVE_DONE, res->files));
+	Reload(true);
+	if (!res->hash.IsEmpty())
+		m_sPendingSelection = res->hash; // show the new commit
+	if (res->push)
+		RunProc(L"push", m_sRepo);
+	return 0;
+}
+
+void CWorkspaceDlg::SaveFileAction(int index, bool undo)
+{
+	if (index < 0 || index >= static_cast<int>(m_saveFiles.size()))
+		return;
+	const FileChange f = m_saveFiles[index].change;
+	CString full = FullPath(f);
+	if (undo)
+	{
+		if (f.status != L'?' && f.status != L'U')
+			RunProc(L"revert", full);
+		return;
+	}
+	if (f.status == L'?')
+	{
+		full.TrimRight(L'\\');
+		ShellExecute(GetSafeHwnd(), L"open", full, nullptr, nullptr, SW_SHOWNORMAL);
+		return;
+	}
+	if (f.status == L'U')
+	{
+		RunProc(L"conflicteditor", full);
+		return;
+	}
+	RunProc(L"diff", full, CString(), false);
+}
+
+void CWorkspaceDlg::ShowSaveFileMenu(int index, CPoint screen)
+{
+	if (index < 0 || index >= static_cast<int>(m_saveFiles.size()))
+		return;
+	const FileChange f = m_saveFiles[index].change;
+	CString full = FullPath(f);
+	full.TrimRight(L'\\');
+	enum { ID_DIFF = 1, ID_OPEN, ID_EXPLORER, ID_UNDO, ID_IGNORE, ID_RESOLVE, ID_COPY };
+	CMenu menu;
+	if (!menu.CreatePopupMenu())
+		return;
+	if (f.status != L'?')
+		menu.AppendMenu(MF_STRING, ID_DIFF, LoadStr(IDS_WS_SAVE_OPENDIFF));
+	if (f.status != L'D')
+		menu.AppendMenu(MF_STRING, ID_OPEN, LoadStr(IDS_WS_F_OPEN));
+	menu.AppendMenu(MF_STRING, ID_EXPLORER, LoadStr(IDS_WS_F_EXPLORER));
+	menu.AppendMenu(MF_SEPARATOR);
+	if (f.status == L'U')
+		menu.AppendMenu(MF_STRING, ID_RESOLVE, LoadStr(IDS_WS_F_RESOLVE));
+	else if (f.status == L'?')
+		menu.AppendMenu(MF_STRING, ID_IGNORE, LoadStr(IDS_WS_F_IGNORE));
+	else
+		menu.AppendMenu(MF_STRING, ID_UNDO, LoadStr(IDS_WS_F_UNDO));
+	menu.AppendMenu(MF_STRING, ID_COPY, LoadStr(IDS_WS_F_COPYPATH));
+	switch (menu.TrackPopupMenu(TPM_RETURNCMD | TPM_LEFTALIGN | TPM_RIGHTBUTTON, screen.x, screen.y, this))
+	{
+	case ID_DIFF:
+		RunProc(L"diff", full, CString(), false);
+		break;
+	case ID_OPEN:
+		ShellExecute(GetSafeHwnd(), L"open", full, nullptr, nullptr, SW_SHOWNORMAL);
+		break;
+	case ID_EXPLORER:
+		ShellExecute(GetSafeHwnd(), L"open", L"explorer.exe", L"/select," + QuoteArg(full), nullptr, SW_SHOWNORMAL);
+		break;
+	case ID_UNDO:
+		RunProc(L"revert", full);
+		break;
+	case ID_IGNORE:
+		RunProc(L"ignore", full);
+		break;
+	case ID_RESOLVE:
+		RunProc(L"conflicteditor", full);
+		break;
+	case ID_COPY:
+		CStringUtils::WriteAsciiStringToClipboard(full, GetSafeHwnd());
+		ShowToast(LoadStr(IDS_WS_COPIED));
+		break;
+	default:
+		break;
+	}
+}
+
+void CWorkspaceDlg::LayoutSavePage()
+{
+	m_rcSaveTop = m_rcMain;
+	m_rcSaveTop.bottom = m_rcSaveTop.top + SI(58);
+
+	CRect body = m_rcMain;
+	body.top = m_rcSaveTop.bottom + SI(14);
+	const int listW = std::clamp(body.Width() * 36 / 100, SI(290), SI(430));
+	m_rcSaveList = body;
+	m_rcSaveList.right = body.left + listW;
+	m_rcSaveRows = m_rcSaveList;
+	m_rcSaveRows.DeflateRect(SI(8), SI(86), SI(8), SI(10));
+
+	CRect right = body;
+	right.left = m_rcSaveList.right + SI(16);
+	m_rcSaveMsg = right;
+	m_rcSaveMsg.top = right.bottom - SI(262);
+	m_rcSaveDiff = right;
+	m_rcSaveDiff.bottom = m_rcSaveMsg.top - SI(16);
+	m_rcSaveLines = m_rcSaveDiff;
+	m_rcSaveLines.DeflateRect(SI(1), SI(92), SI(1), SI(12));
+
+	const int fx = m_rcSaveMsg.left + SI(22);
+	const int fr = m_rcSaveMsg.right - SI(22);
+	m_rcSubjectFrame = CRect(fx, m_rcSaveMsg.top + SI(52), fr, m_rcSaveMsg.top + SI(96));
+	m_rcBodyFrame = CRect(fx, m_rcSaveMsg.top + SI(126), fr, m_rcSaveMsg.top + SI(188));
+}
+
+void CWorkspaceDlg::UpdateEditFont()
+{
+	if (!m_editSubject.GetSafeHwnd())
+		return;
+	CFont font;
+	font.CreateFont(-SI(14.5f), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+	m_editSubject.SetFont(&font);
+	m_editBody.SetFont(&font);
+	m_editFont.DeleteObject();
+	m_editFont.Attach(font.Detach());
+	m_editSubject.SetMargins(0, 0);
+	m_editBody.SetMargins(0, 0);
+}
+
+void CWorkspaceDlg::UpdateSaveEdits()
+{
+	if (!m_editSubject.GetSafeHwnd() || !m_editBody.GetSafeHwnd())
+		return;
+	const bool show = m_bSaveOpen && m_state == State::Ready && (m_bReduceMotion || GetTickCount64() - m_saveOpenedAt >= 260);
+	if (!show)
+	{
+		if (m_editSubject.GetStyle() & WS_VISIBLE)
+			m_editSubject.ShowWindow(SW_HIDE);
+		if (m_editBody.GetStyle() & WS_VISIBLE)
+			m_editBody.ShowWindow(SW_HIDE);
+		return;
+	}
+	const int lineH = SI(21.0f);
+	CRect subject = m_rcSubjectFrame;
+	subject.DeflateRect(SI(14), 0);
+	subject.top = m_rcSubjectFrame.top + (m_rcSubjectFrame.Height() - lineH) / 2;
+	subject.bottom = subject.top + lineH;
+	CRect body = m_rcBodyFrame;
+	body.DeflateRect(SI(14), SI(9));
+
+	const bool wasHidden = (m_editSubject.GetStyle() & WS_VISIBLE) == 0;
+	auto place = [this](CEdit& edit, const CRect& rc) {
+		CRect cur;
+		edit.GetWindowRect(&cur);
+		ScreenToClient(&cur);
+		if (cur != rc || !(edit.GetStyle() & WS_VISIBLE))
+			edit.SetWindowPos(nullptr, rc.left, rc.top, rc.Width(), rc.Height(), SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+	};
+	place(m_editSubject, subject);
+	place(m_editBody, body);
+	if (wasHidden && ::GetFocus() != m_editBody.GetSafeHwnd())
+		m_editSubject.SetFocus();
+}
+
+HBRUSH CWorkspaceDlg::OnCtlColor(CDC* pDC, CWnd* pWnd, UINT nCtlColor)
+{
+	if (pWnd && (pWnd->GetSafeHwnd() == m_editSubject.GetSafeHwnd() || pWnd->GetSafeHwnd() == m_editBody.GetSafeHwnd()))
+	{
+		const Palette pal = GetPalette();
+		const Color field = FieldColor(pal);
+		const COLORREF back = RGB(field.GetR(), field.GetG(), field.GetB());
+		if (back != m_editBrushColor || !m_editBrush.GetSafeHandle())
+		{
+			m_editBrush.DeleteObject();
+			m_editBrush.CreateSolidBrush(back);
+			m_editBrushColor = back;
+		}
+		pDC->SetTextColor(RGB(pal.text.GetR(), pal.text.GetG(), pal.text.GetB()));
+		pDC->SetBkColor(back);
+		return static_cast<HBRUSH>(m_editBrush.GetSafeHandle());
+	}
+	return CResizableStandAloneDialog::OnCtlColor(pDC, pWnd, nCtlColor);
+}
+
+void CWorkspaceDlg::OnEditChange()
+{
+	InvalidateRect(m_rcSaveMsg, FALSE);
+}
+
+void CWorkspaceDlg::OnEditFocus()
+{
+	InvalidateRect(m_rcSaveMsg, FALSE);
+}
+
+void CWorkspaceDlg::DrawStepTitle(Gdiplus::Graphics& g, const Palette& pal, float x, float y, int step, const CString& text, const Color& color)
+{
+	FillCircle(g, PointF(x + S(13.0f), y + S(13.0f)), S(13.0f), color);
+	CString number;
+	number.Format(L"%d", step);
+	DrawLine(g, number, m_fontSmallBold.get(), RectF(x, y, S(26.0f), S(26.0f)), Color(0xFFFFFFFF), Gdiplus::StringAlignmentCenter);
+	DrawLine(g, text, m_fontDetailTitle.get(), RectF(x + S(36.0f), y, MeasureWidth(g, text, m_fontDetailTitle.get()) + 1.0f, S(26.0f)), pal.text);
+}
+
+void CWorkspaceDlg::DrawCheckbox(Gdiplus::Graphics& g, const Palette& pal, const RectF& rc, bool checked, bool hot, bool disabled)
+{
+	const Color green(colGreen);
+	if (checked)
+	{
+		FillRound(g, rc, S(6.0f), disabled ? Alpha(green, 120) : (hot ? Mix(green, Color(0xFFFFFFFF), 0.15f) : green));
+		DrawGlyph(g, 0xE73E, rc, Color(0xFFFFFFFF), rc.Height * 0.6f);
+	}
+	else
+	{
+		FillRound(g, rc, S(6.0f), hot ? Soft(green) : pal.card);
+		StrokeRound(g, rc, S(6.0f), hot ? Alpha(green, 220) : Mix(pal.border, pal.muted, 0.45f), S(1.6f));
+	}
+}
+
+void CWorkspaceDlg::DrawStatusBadge(Gdiplus::Graphics& g, const RectF& rc, wchar_t status)
+{
+	Color color(colAmber);
+	CString letter(status);
+	switch (status)
+	{
+	case L'A': color = Color(colGreen); break;
+	case L'D': color = Color(colRed); break;
+	case L'R':
+	case L'C': color = Color(colViolet); break;
+	case L'U': color = Color(colRed); letter = L"!"; break;
+	case L'?': color = Color(colCyan); letter = L"N"; break;
+	default: break;
+	}
+	FillRound(g, rc, S(7.0f), Soft(color));
+	DrawLine(g, letter, m_fontPill.get(), rc, Deep(color), Gdiplus::StringAlignmentCenter);
+}
+
+void CWorkspaceDlg::DrawSavePage(Gdiplus::Graphics& g, const Palette& pal)
+{
+	if (!m_data)
+		return;
+	const ULONGLONG age = GetTickCount64() - m_saveOpenedAt;
+	const float t = m_bReduceMotion ? 1.0f : Ease(age / 280.0f);
+	const Gdiplus::GraphicsState state = g.Save();
+	CRect clip = m_rcMain;
+	clip.InflateRect(SI(20), SI(18), SI(20), SI(20));
+	g.SetClip(ToRectF(clip));
+	g.TranslateTransform((1.0f - t) * S(40.0f), 0.0f);
+
+	// top: back button, title and the way to the classic window
+	const RectF top = ToRectF(m_rcSaveTop);
+	{
+		const PointF c(top.X + S(21.0f), top.Y + S(27.0f));
+		const bool hot = IsHot(HitKind::SvBack);
+		FillCircle(g, c, S(21.0f), hot ? pal.hover : pal.card);
+		StrokeCircle(g, c, S(21.0f), hot ? Alpha(pal.text, 90) : pal.border, S(1.0f));
+		const RectF back(c.X - S(21.0f), c.Y - S(21.0f), S(42.0f), S(42.0f));
+		DrawGlyph(g, 0xE72B, back, pal.text, S(15.0f));
+		if (hot)
+			SetTooltip(back, LoadStr(IDS_WS_SAVE_BACK));
+		AddHit(ToCRect(back), HitKind::SvBack);
+	}
+	const CString adv = LoadStr(IDS_WS_SAVE_ADVANCED);
+	const float advW = S(44.0f) + MeasureWidth(g, adv, m_fontSmallBold.get());
+	const float textX = top.X + S(58.0f);
+	const float textW = top.GetRight() - advW - S(16.0f) - textX;
+	DrawLine(g, LoadStr(IDS_WS_SAVE_TITLE), m_fontRepoTitle.get(), RectF(textX, top.Y + S(1.0f), textW, S(32.0f)), pal.text);
+	CString sub;
+	sub.Format(LoadStr(IDS_WS_SAVE_SUB), static_cast<LPCWSTR>(m_data->branch), static_cast<int>(m_saveFiles.size()));
+	DrawLine(g, sub, m_fontSmall.get(), RectF(textX, top.Y + S(34.0f), textW, S(20.0f)), pal.muted);
+	const bool advHot = IsHot(HitKind::SvAdvanced);
+	const RectF advRc(top.GetRight() - advW, top.Y + S(12.0f), advW, S(30.0f));
+	DrawSmallButton(g, pal, advRc.X, advRc.Y, 0xE713, adv, Color(colGray), advHot, 0, HitKind::SvAdvanced, &m_rcSaveTop);
+	if (advHot)
+		SetTooltip(advRc, LoadStr(IDS_WS_SAVE_ADVANCED_TIP));
+
+	DrawSaveList(g, pal);
+	DrawSaveDiff(g, pal);
+	DrawSaveMessage(g, pal);
+	g.Restore(state);
+}
+
+void CWorkspaceDlg::DrawSaveList(Gdiplus::Graphics& g, const Palette& pal)
+{
+	const RectF card = ToRectF(m_rcSaveList);
+	FillRound(g, card, S(16.0f), pal.card);
+	StrokeRound(g, card, S(16.0f), pal.border, S(1.0f));
+	const float x = card.X + S(18.0f);
+	const float w = card.Width - S(36.0f);
+	DrawStepTitle(g, pal, x, card.Y + S(16.0f), 1, LoadStr(IDS_WS_SAVE_STEP1), Color(colGreen));
+
+	const int total = static_cast<int>(m_saveFiles.size());
+	const int chosen = CheckedSaveFiles();
+	const float infoY = card.Y + S(50.0f);
+	float infoRight = x + w;
+	if (total > 0)
+	{
+		// "All" checkbox on the right
+		const CString all = LoadStr(IDS_WS_SAVE_ALL);
+		const float allW = MeasureWidth(g, all, m_fontSmallBold.get());
+		const bool hot = IsHot(HitKind::SvCheckAll);
+		const RectF box(x + w - allW - S(26.0f), infoY + S(1.0f), S(18.0f), S(18.0f));
+		DrawCheckbox(g, pal, box, chosen == total, hot, m_bMerging);
+		if (chosen > 0 && chosen < total)
+			FillRound(g, RectF(box.X + S(4.5f), box.Y + box.Height / 2.0f - S(1.5f), box.Width - S(9.0f), S(3.0f)), S(1.5f), Color(colGreen));
+		DrawLine(g, all, m_fontSmallBold.get(), RectF(box.GetRight() + S(8.0f), infoY, allW + 1.0f, S(20.0f)), pal.text);
+		infoRight = box.X - S(10.0f);
+		if (!m_bMerging)
+			AddHit(ToCRect(RectF(box.X - S(6.0f), infoY - S(4.0f), x + w - box.X + S(6.0f), S(28.0f))), HitKind::SvCheckAll);
+	}
+	CString info;
+	info.Format(LoadStr(IDS_WS_SAVE_PICKED), chosen, total);
+	DrawLine(g, info, m_fontSmall.get(), RectF(x + S(36.0f), infoY, (std::max)(0.0f, infoRight - x - S(36.0f)), S(20.0f)), pal.muted);
+	{
+		Gdiplus::Pen pen(pal.border, S(1.0f));
+		g.DrawLine(&pen, card.X + S(1.0f), card.Y + S(80.0f), card.GetRight() - S(1.0f), card.Y + S(80.0f));
+	}
+
+	const RectF rows = ToRectF(m_rcSaveRows);
+	const float rh = S(44.0f);
+	m_saveListContent = total * rh;
+	m_saveListScroll = std::clamp(m_saveListScroll, 0.0f, (std::max)(0.0f, m_saveListContent - rows.Height));
+	if (total == 0)
+	{
+		DrawWrapped(g, LoadStr(IDS_WS_SAVE_NOTHING), m_fontBody.get(), rows.X + S(16.0f), rows.Y + S(30.0f), rows.Width - S(32.0f), pal.muted, Gdiplus::StringAlignmentCenter);
+		return;
+	}
+
+	const Gdiplus::GraphicsState state = g.Save();
+	g.IntersectClip(rows);
+	const int first = (std::max)(0, static_cast<int>(m_saveListScroll / rh));
+	const int last = (std::min)(total - 1, static_cast<int>((m_saveListScroll + rows.Height) / rh) + 1);
+	int hotRow = -1;
+	switch (m_hot.kind)
+	{
+	case HitKind::SvFile:
+	case HitKind::SvCheck:
+	case HitKind::SvUndo:
+	case HitKind::SvOpenDiff:
+		hotRow = m_hot.index;
+		break;
+	default:
+		break;
+	}
+	for (int i = first; i <= last; ++i)
+	{
+		const SaveFile& s = m_saveFiles[i];
+		const FileChange& f = s.change;
+		const RectF row(rows.X, rows.Y + i * rh - m_saveListScroll, rows.Width - S(8.0f), rh - S(2.0f));
+		const bool hot = hotRow == i;
+		if (i == m_saveSel)
+		{
+			FillRound(g, row, S(10.0f), pal.accentSoft);
+			FillRound(g, RectF(row.X, row.Y + S(10.0f), S(3.0f), row.Height - S(20.0f)), S(1.5f), pal.accent);
+		}
+		else if (hot)
+			FillRound(g, row, S(10.0f), pal.hover);
+
+		DrawCheckbox(g, pal, RectF(row.X + S(12.0f), row.Y + (row.Height - S(20.0f)) / 2.0f, S(20.0f), S(20.0f)), s.checked, IsHot(HitKind::SvCheck, i), m_bMerging);
+		DrawStatusBadge(g, RectF(row.X + S(42.0f), row.Y + (row.Height - S(22.0f)) / 2.0f, S(22.0f), S(22.0f)), f.status);
+
+		// quick buttons while the mouse is over the row
+		struct Quick { HitKind kind; wchar_t glyph; Gdiplus::ARGB color; UINT tip; RectF rc; };
+		std::vector<Quick> quick;
+		if (hot)
+		{
+			const bool isNew = f.status == L'?';
+			quick.push_back({ HitKind::SvOpenDiff, static_cast<wchar_t>(isNew ? 0xE8E5 : 0xE8A7), colBlue, static_cast<UINT>(isNew ? IDS_WS_F_OPEN : IDS_WS_SAVE_OPENDIFF), {} });
+			if (!isNew && f.status != L'U')
+				quick.push_back({ HitKind::SvUndo, static_cast<wchar_t>(0xE7A7), colRed, static_cast<UINT>(IDS_WS_F_UNDO), {} });
+		}
+		float right = row.GetRight() - S(8.0f);
+		for (auto it = quick.rbegin(); it != quick.rend(); ++it)
+		{
+			const float qs = S(28.0f);
+			it->rc = RectF(right - qs, row.Y + (row.Height - qs) / 2.0f, qs, qs);
+			right -= qs + S(4.0f);
+			const bool qHot = IsHot(it->kind, i);
+			const Color qc(it->color);
+			FillRound(g, it->rc, S(8.0f), qHot ? Soft(qc) : pal.card);
+			StrokeRound(g, it->rc, S(8.0f), qHot ? Alpha(qc, 200) : pal.border, S(1.0f));
+			DrawGlyph(g, it->glyph, it->rc, qHot ? Deep(qc) : qc, S(12.5f));
+			if (qHot)
+				SetTooltip(it->rc, LoadStr(it->tip));
+		}
+
+		CString path = f.path;
+		path.Replace(L'\\', L'/');
+		const bool folder = path.Right(1) == L"/";
+		path.TrimRight(L'/');
+		const int slash = path.ReverseFind(L'/');
+		CString name = slash >= 0 ? path.Mid(slash + 1) : path;
+		if (folder)
+			name += L"/";
+		CString dir = slash >= 0 ? path.Left(slash) : CString();
+		if (!f.oldPath.IsEmpty())
+			dir = L"← " + f.oldPath;
+		const float tx = row.X + S(74.0f);
+		const float tw = (std::max)(0.0f, right - tx - S(4.0f));
+		const Color nameColor = s.checked ? pal.text : pal.muted;
+		if (dir.IsEmpty())
+			DrawLine(g, name, m_fontSmallBold.get(), RectF(tx, row.Y, tw, row.Height), nameColor);
+		else
+		{
+			DrawLine(g, name, m_fontSmallBold.get(), RectF(tx, row.Y + S(3.0f), tw, S(20.0f)), nameColor);
+			DrawLine(g, dir, m_fontSmall.get(), RectF(tx, row.Y + S(21.0f), tw, S(18.0f)), pal.muted, Gdiplus::StringAlignmentNear, Gdiplus::StringTrimmingEllipsisPath);
+		}
+
+		CRect hit = ToCRect(row);
+		hit.IntersectRect(hit, m_rcSaveRows);
+		AddHit(hit, HitKind::SvFile, i);
+		if (!m_bMerging)
+		{
+			CRect boxHit = ToCRect(RectF(row.X, row.Y, S(38.0f), row.Height));
+			boxHit.IntersectRect(boxHit, m_rcSaveRows);
+			AddHit(boxHit, HitKind::SvCheck, i);
+		}
+		for (const auto& q : quick)
+		{
+			CRect qHit = ToCRect(q.rc);
+			qHit.IntersectRect(qHit, m_rcSaveRows);
+			AddHit(qHit, q.kind, i);
+		}
+	}
+	g.Restore(state);
+
+	if (m_saveListContent > rows.Height)
+	{
+		const float thumbH = (std::max)(S(30.0f), rows.Height * rows.Height / m_saveListContent);
+		const float maxScroll = m_saveListContent - rows.Height;
+		const float thumbY = rows.Y + (rows.Height - thumbH) * Clamp01(m_saveListScroll / maxScroll);
+		FillRound(g, RectF(card.GetRight() - S(7.0f), thumbY, S(4.0f), thumbH), S(2.0f), Alpha(pal.muted, 70));
+	}
+}
+
+void CWorkspaceDlg::DrawSaveDiff(Gdiplus::Graphics& g, const Palette& pal)
+{
+	const RectF card = ToRectF(m_rcSaveDiff);
+	FillRound(g, card, S(16.0f), pal.card);
+	StrokeRound(g, card, S(16.0f), pal.border, S(1.0f));
+	const float x = card.X + S(20.0f);
+	const float w = card.Width - S(40.0f);
+	DrawStepTitle(g, pal, x, card.Y + S(16.0f), 2, LoadStr(IDS_WS_SAVE_STEP2), Color(colBlue));
+	const RectF area = ToRectF(m_rcSaveLines);
+	const bool hasFile = m_saveSel >= 0 && m_saveSel < static_cast<int>(m_saveFiles.size());
+
+	if (hasFile)
+	{
+		const FileChange& f = m_saveFiles[m_saveSel].change;
+		const bool isNew = f.status == L'?';
+		const CString open = LoadStr(isNew ? IDS_WS_F_OPEN : IDS_WS_SAVE_OPENDIFF);
+		const float bw = S(44.0f) + MeasureWidth(g, open, m_fontSmallBold.get());
+		const bool hot = m_hot.kind == HitKind::SvOpenDiff && m_hot.index == -1;
+		DrawSmallButton(g, pal, x + w - bw, card.Y + S(14.0f), static_cast<wchar_t>(isNew ? 0xE8E5 : 0xE8A7), open, Color(colBlue), hot, -1, HitKind::SvOpenDiff, &m_rcSaveDiff);
+
+		const float fy = card.Y + S(52.0f);
+		DrawStatusBadge(g, RectF(x, fy + S(1.0f), S(22.0f), S(22.0f)), f.status);
+		float countsW = 0.0f;
+		if (m_diff && !m_diff->binary && !m_diff->folder && m_diff->added + m_diff->deleted > 0)
+		{
+			CString plus;
+			plus.Format(L"+%s", static_cast<LPCWSTR>(FormatNumber(m_diff->added)));
+			CString minus;
+			minus.Format(L"−%s", static_cast<LPCWSTR>(FormatNumber(m_diff->deleted)));
+			const float mw = MeasureWidth(g, minus, m_fontSmallBold.get());
+			const float pw = MeasureWidth(g, plus, m_fontSmallBold.get());
+			DrawLine(g, minus, m_fontSmallBold.get(), RectF(x + w - mw, fy, mw, S(24.0f)), Deep(Color(colRed)));
+			DrawLine(g, plus, m_fontSmallBold.get(), RectF(x + w - mw - S(8.0f) - pw, fy, pw, S(24.0f)), Deep(Color(colGreen)));
+			countsW = mw + pw + S(20.0f);
+		}
+		CString path = f.path;
+		path.Replace(L'\\', L'/');
+		if (!f.oldPath.IsEmpty())
+			path = f.oldPath + L"  →  " + path;
+		DrawLine(g, path, m_fontItemBold.get(), RectF(x + S(32.0f), fy, (std::max)(0.0f, w - S(32.0f) - countsW), S(24.0f)), pal.text, Gdiplus::StringAlignmentNear, Gdiplus::StringTrimmingEllipsisPath);
+	}
+	{
+		Gdiplus::Pen pen(pal.border, S(1.0f));
+		g.DrawLine(&pen, card.X + S(1.0f), area.Y - S(6.0f), card.GetRight() - S(1.0f), area.Y - S(6.0f));
+	}
+
+	auto centered = [&](wchar_t glyph, const CString& text) {
+		const float boxW = (std::min)(area.Width - S(60.0f), S(420.0f));
+		const float textH = MeasureWrapped(g, text, m_fontBody.get(), boxW);
+		float y = area.Y + (area.Height - textH - S(54.0f)) / 2.0f;
+		FillCircle(g, PointF(area.X + area.Width / 2.0f, y + S(20.0f)), S(20.0f), pal.hover);
+		DrawGlyph(g, glyph, RectF(area.X + area.Width / 2.0f - S(20.0f), y, S(40.0f), S(40.0f)), pal.muted, S(16.0f));
+		y += S(54.0f);
+		DrawWrapped(g, text, m_fontBody.get(), area.X + (area.Width - boxW) / 2.0f, y, boxW, pal.muted, Gdiplus::StringAlignmentCenter);
+	};
+	if (!hasFile)
+	{
+		centered(0xE8A5, LoadStr(IDS_WS_SAVE_PICKFILE));
+		return;
+	}
+	if (!m_diff)
+	{
+		// still reading: soft moving bars
+		const float t = static_cast<float>(GetTickCount64() % 1400) / 1400.0f;
+		for (int i = 0; i < 6; ++i)
+		{
+			const float wave = 0.5f + 0.5f * std::sin((t - i * 0.08f) * 2.0f * PI);
+			FillRound(g, RectF(area.X + S(20.0f), area.Y + S(14.0f) + i * S(26.0f), (area.Width - S(40.0f)) * (i % 3 == 1 ? 0.45f : (i % 3 == 2 ? 0.7f : 0.85f)), S(11.0f)), S(5.5f), Mix(pal.hover, pal.border, wave * 0.6f));
+		}
+		return;
+	}
+	if (m_diff->binary)
+	{
+		centered(0xE91B, LoadStr(IDS_WS_SAVE_BINARY));
+		return;
+	}
+	if (m_diff->lines.empty())
+	{
+		centered(0xE946, LoadStr(IDS_WS_SAVE_NODIFF));
+		return;
+	}
+
+	const auto& lines = m_diff->lines;
+	const int n = static_cast<int>(lines.size());
+	const float lh = S(20.0f);
+	const float headH = m_diff->folder ? S(30.0f) : 0.0f;
+	m_diffContent = headH + n * lh + (m_diff->truncated ? S(40.0f) : 0.0f) + S(12.0f);
+	m_diffScroll = std::clamp(m_diffScroll, 0.0f, (std::max)(0.0f, m_diffContent - area.Height));
+
+	const Gdiplus::GraphicsState state = g.Save();
+	g.IntersectClip(area);
+	float top = area.Y + S(6.0f) - m_diffScroll;
+	if (m_diff->folder)
+	{
+		DrawLine(g, LoadStr(IDS_WS_SAVE_FOLDER), m_fontSmallBold.get(), RectF(x, top, w, S(24.0f)), pal.muted);
+		top += headH;
+	}
+
+	int maxNo = 99;
+	for (const auto& d : lines)
+		maxNo = (std::max)(maxNo, (std::max)(d.oldNo, d.newNo));
+	CString digits;
+	digits.Format(L"%d", maxNo);
+	const float numW = m_diff->folder ? 0.0f : MeasureWidth(g, CString(L'0', digits.GetLength()), m_fontMono.get()) + S(14.0f);
+	const float gutter = numW * 2.0f;
+	const float markX = area.X + gutter + S(6.0f);
+	const float codeX = markX + S(16.0f);
+	const Color green(colGreen);
+	const Color red(colRed);
+	auto fillRect = [&g](const RectF& r, const Color& c) {
+		Gdiplus::SolidBrush brush(c);
+		g.FillRectangle(&brush, r);
+	};
+	const int first = (std::max)(0, static_cast<int>((area.Y - top) / lh));
+	const int last = (std::min)(n - 1, static_cast<int>((area.GetBottom() - top) / lh) + 1);
+	for (int i = first; i <= last; ++i)
+	{
+		const DiffLine& d = lines[i];
+		const float y = top + i * lh;
+		const RectF row(area.X, y, area.Width, lh);
+		CString mark;
+		Color markColor = pal.muted;
+		switch (d.kind)
+		{
+		case DiffLine::Added:
+		case DiffLine::Note:
+			fillRect(row, Alpha(green, pal.dark ? 38 : 26));
+			if (gutter > 0.0f)
+				fillRect(RectF(area.X, y, gutter, lh), Alpha(green, pal.dark ? 60 : 44));
+			mark = L"+";
+			markColor = Deep(green);
+			break;
+		case DiffLine::Removed:
+			fillRect(row, Alpha(red, pal.dark ? 38 : 24));
+			if (gutter > 0.0f)
+				fillRect(RectF(area.X, y, gutter, lh), Alpha(red, pal.dark ? 60 : 42));
+			mark = L"−";
+			markColor = Deep(red);
+			break;
+		case DiffLine::Hunk:
+		{
+			fillRect(row, pal.hover);
+			CString text;
+			if (d.newNo > 0)
+			{
+				text.Format(LoadStr(IDS_WS_SAVE_LINE), d.newNo);
+				if (!d.text.IsEmpty())
+					text += L"  ·  " + d.text;
+			}
+			else
+				text = d.text;
+			DrawGlyph(g, 0xE712, RectF(area.X + S(10.0f), y, S(16.0f), lh), pal.muted, S(11.0f));
+			DrawLine(g, text, m_fontSmall.get(), RectF(area.X + S(32.0f), y, area.Width - S(44.0f), lh), pal.muted);
+			continue;
+		}
+		default:
+			break;
+		}
+		const Color numColor = Alpha(pal.muted, 190);
+		CString num;
+		if (gutter > 0.0f)
+		{
+			if (d.oldNo > 0 && d.kind != DiffLine::Added)
+			{
+				num.Format(L"%d", d.oldNo);
+				DrawLine(g, num, m_fontMono.get(), RectF(area.X, y, numW - S(6.0f), lh), numColor, Gdiplus::StringAlignmentFar);
+			}
+			if (d.newNo > 0 && d.kind != DiffLine::Removed)
+			{
+				num.Format(L"%d", d.newNo);
+				DrawLine(g, num, m_fontMono.get(), RectF(area.X + numW, y, numW - S(6.0f), lh), numColor, Gdiplus::StringAlignmentFar);
+			}
+		}
+		if (!mark.IsEmpty())
+			DrawLine(g, mark, m_fontMono.get(), RectF(markX, y, S(14.0f), lh), markColor);
+		DrawLine(g, d.text, m_fontMono.get(), RectF(codeX, y, (std::max)(0.0f, area.GetRight() - codeX - S(12.0f)), lh), pal.text);
+	}
+	if (m_diff->truncated)
+	{
+		const float y = top + n * lh + S(10.0f);
+		DrawGlyph(g, 0xE946, RectF(x, y, S(18.0f), S(24.0f)), Deep(Color(colAmber)), S(12.0f));
+		DrawLine(g, LoadStr(IDS_WS_SAVE_TRUNCATED), m_fontSmallBold.get(), RectF(x + S(24.0f), y, w - S(24.0f), S(24.0f)), Deep(Color(colAmber)));
+	}
+	g.Restore(state);
+
+	if (m_diffContent > area.Height)
+	{
+		const float thumbH = (std::max)(S(30.0f), area.Height * area.Height / m_diffContent);
+		const float maxScroll = m_diffContent - area.Height;
+		const float thumbY = area.Y + (area.Height - thumbH) * Clamp01(m_diffScroll / maxScroll);
+		FillRound(g, RectF(card.GetRight() - S(7.0f), thumbY, S(4.0f), thumbH), S(2.0f), Alpha(pal.muted, 90));
+	}
+}
+
+void CWorkspaceDlg::DrawSaveMessage(Gdiplus::Graphics& g, const Palette& pal)
+{
+	const RectF card = ToRectF(m_rcSaveMsg);
+	FillRound(g, card, S(16.0f), pal.card);
+	StrokeRound(g, card, S(16.0f), pal.border, S(1.0f));
+	const float x = card.X + S(22.0f);
+	const float w = card.Width - S(44.0f);
+	DrawStepTitle(g, pal, x, card.Y + S(16.0f), 3, LoadStr(IDS_WS_SAVE_STEP3), Color(colViolet));
+
+	const CString subject = SaveSubject();
+	const int len = subject.GetLength();
+	if (len > 0)
+	{
+		CString count;
+		count.Format(L"%d/%d", len, SUBJECT_LIMIT);
+		const bool tooLong = len > SUBJECT_LIMIT;
+		const float cw = MeasureWidth(g, count, m_fontSmallBold.get());
+		const RectF rc(x + w - cw, card.Y + S(19.0f), cw, S(20.0f));
+		DrawLine(g, count, m_fontSmallBold.get(), rc, tooLong ? Deep(Color(colAmber)) : pal.muted);
+		if (tooLong)
+		{
+			AddHit(ToCRect(rc), HitKind::SvCounter);
+			if (IsHot(HitKind::SvCounter))
+				SetTooltip(rc, LoadStr(IDS_WS_SAVE_LONG));
+		}
+	}
+
+	// frames around the two text boxes (the boxes themselves are real edit controls)
+	const HWND focus = ::GetFocus();
+	auto frame = [&](const CRect& rc, bool focused) {
+		const RectF r = ToRectF(rc);
+		if (focused)
+			StrokeRound(g, RectF(r.X - S(3.0f), r.Y - S(3.0f), r.Width + S(6.0f), r.Height + S(6.0f)), S(13.0f), Alpha(pal.accent, 60), S(3.0f));
+		FillRound(g, r, S(10.0f), FieldColor(pal));
+		StrokeRound(g, r, S(10.0f), focused ? pal.accent : pal.border, focused ? S(1.6f) : S(1.0f));
+	};
+	frame(m_rcSubjectFrame, focus == m_editSubject.GetSafeHwnd());
+	DrawLine(g, LoadStr(IDS_WS_SAVE_DETAILS), m_fontSmallBold.get(), RectF(x, card.Y + S(102.0f), w, S(20.0f)), pal.muted);
+	frame(m_rcBodyFrame, focus == m_editBody.GetSafeHwnd());
+
+	// bottom: who saves (or what is missing) and the buttons
+	const float by = card.Y + S(204.0f);
+	const float bh = S(42.0f);
+	const int chosen = CheckedSaveFiles();
+	const bool conflicts = SaveHasConflicts();
+	const bool ready = !m_bSaving && chosen > 0 && len > 0 && !conflicts;
+
+	const CString saveText = m_bSaving ? LoadStr(IDS_WS_SAVING) : (chosen == 1 ? LoadStr(IDS_WS_SAVE_BTN1) : FormatStr(IDS_WS_SAVE_BTN, chosen));
+	const float sw = MeasureWidth(g, saveText, m_fontButton.get()) + S(70.0f);
+	const RectF sr(x + w - sw, by, sw, bh);
+	const Color green(colGreen);
+	const Color fill = ready || m_bSaving ? green : Mix(green, pal.card, 0.55f);
+	DrawButton(g, pal, ToCRect(sr), CString(), true, ready && IsHot(HitKind::SvSave), &fill);
+	if (m_bSaving)
+	{
+		const float t = static_cast<float>(GetTickCount64() % 900) / 900.0f;
+		Gdiplus::Pen pen(Color(0xFFFFFFFF), S(2.2f));
+		pen.SetStartCap(Gdiplus::LineCapRound);
+		pen.SetEndCap(Gdiplus::LineCapRound);
+		g.DrawArc(&pen, sr.X + S(19.0f), sr.Y + bh / 2.0f - S(8.0f), S(16.0f), S(16.0f), t * 360.0f, 270.0f);
+	}
+	else
+		DrawGlyph(g, 0xE74E, RectF(sr.X + S(16.0f), sr.Y, S(22.0f), bh), Color(0xFFFFFFFF), S(15.0f));
+	DrawLine(g, saveText, m_fontButton.get(), RectF(sr.X + S(46.0f), sr.Y, sr.Width - S(54.0f), bh), Color(0xFFFFFFFF));
+	AddHit(ToCRect(sr), HitKind::SvSave);
+
+	const CString pushText = LoadStr(IDS_WS_SAVE_PUSH);
+	const float pw = MeasureWidth(g, pushText, m_fontButton.get()) + S(62.0f);
+	const RectF pr(sr.X - S(10.0f) - pw, by, pw, bh);
+	DrawButton(g, pal, ToCRect(pr), CString(), false, ready && IsHot(HitKind::SvSavePush));
+	const Color violet(colViolet);
+	DrawGlyph(g, 0xE898, RectF(pr.X + S(14.0f), pr.Y, S(22.0f), bh), ready ? violet : Alpha(violet, 110), S(14.0f));
+	DrawLine(g, pushText, m_fontButton.get(), RectF(pr.X + S(42.0f), pr.Y, pr.Width - S(50.0f), bh), ready ? pal.text : pal.muted);
+	AddHit(ToCRect(pr), HitKind::SvSavePush);
+	if (IsHot(HitKind::SvSavePush))
+		SetTooltip(pr, LoadStr(IDS_WS_SAVE_PUSH_TIP));
+
+	const float leftW = pr.X - S(16.0f) - x;
+	if (leftW < S(90.0f))
+		return;
+	auto notice = [&](wchar_t glyph, const CString& text, const Color& color) {
+		DrawGlyph(g, glyph, RectF(x, by, S(20.0f), bh), color, S(14.0f));
+		const float th = MeasureWrapped(g, text, m_fontSmallBold.get(), leftW - S(28.0f));
+		DrawWrapped(g, text, m_fontSmallBold.get(), x + S(28.0f), by + (std::max)(0.0f, (bh - th) / 2.0f), leftW - S(28.0f), color);
+	};
+	if (conflicts)
+		notice(0xE7BA, LoadStr(IDS_WS_SAVE_CONFLICTS), Deep(Color(colRed)));
+	else if (m_bMerging)
+		notice(0xE946, LoadStr(IDS_WS_SAVE_MERGING), Deep(Color(colAmber)));
+	else if (m_sUserName.IsEmpty())
+		notice(0xE7BA, LoadStr(IDS_WS_SAVE_NONAME), Deep(Color(colAmber)));
+	else
+	{
+		DrawAvatar(g, m_sUserName, m_sUserEmail, PointF(x + S(16.0f), by + bh / 2.0f), S(16.0f));
+		const float tx = x + S(42.0f);
+		DrawLine(g, m_sUserName, m_fontSmallBold.get(), RectF(tx, by + S(2.0f), leftW - S(42.0f), S(20.0f)), pal.text);
+		DrawLine(g, LoadStr(IDS_WS_SAVE_HINT), m_fontSmall.get(), RectF(tx, by + S(21.0f), leftW - S(42.0f), S(18.0f)), pal.muted);
+	}
 }

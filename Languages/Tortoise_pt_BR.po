@@ -13399,3 +13399,140 @@ msgstr "Este arquivo ainda não existia antes deste commit."
 #. Resource IDs: (IDS_WS_F_ERROR)
 msgid "Something went wrong:"
 msgstr "Algo deu errado:"
+
+#. Resource IDs: (IDS_WS_SAVE_TITLE)
+msgid "Save your changes"
+msgstr "Salvar suas mudanças"
+
+#. Resource IDs: (IDS_WS_SAVE_SUB)
+#, c-format
+msgid "On the branch %s · %d changed files"
+msgstr "No ramo %s · %d arquivos com mudanças"
+
+#. Resource IDs: (IDS_WS_SAVE_BACK)
+msgid "Back (Esc)"
+msgstr "Voltar (Esc)"
+
+#. Resource IDs: (IDS_WS_SAVE_ADVANCED)
+msgid "Advanced mode"
+msgstr "Modo avançado"
+
+#. Resource IDs: (IDS_WS_SAVE_ADVANCED_TIP)
+msgid "The classic commit window, with every option"
+msgstr "A janela clássica de commit, com todas as opções"
+
+#. Resource IDs: (IDS_WS_SAVE_STEP1)
+msgid "Choose what to save"
+msgstr "Escolha o que salvar"
+
+#. Resource IDs: (IDS_WS_SAVE_PICKED)
+#, c-format
+msgid "%d of %d chosen"
+msgstr "%d de %d escolhidos"
+
+#. Resource IDs: (IDS_WS_SAVE_PICKFILE)
+msgid "Click a file on the left to see what changed in it."
+msgstr "Clique num arquivo à esquerda para ver o que mudou nele."
+
+#. Resource IDs: (IDS_WS_SAVE_BINARY)
+msgid "This file is not text (an image, a program...), so its lines can't be shown here. Open it in the comparer to see it."
+msgstr "Este arquivo não é texto (uma imagem, um programa...), então as linhas dele não aparecem aqui. Abra no comparador para ver."
+
+#. Resource IDs: (IDS_WS_SAVE_NODIFF)
+msgid "Nothing to show for this file. Maybe only its permissions changed."
+msgstr "Nada para mostrar neste arquivo. Talvez só as permissões dele tenham mudado."
+
+#. Resource IDs: (IDS_WS_SAVE_FOLDER)
+msgid "A new folder with these files:"
+msgstr "Uma pasta nova com estes arquivos:"
+
+#. Resource IDs: (IDS_WS_SAVE_TRUNCATED)
+msgid "Only the beginning is shown. Open it in the comparer to see everything."
+msgstr "Só o começo aparece aqui. Abra no comparador para ver tudo."
+
+#. Resource IDs: (IDS_WS_SAVE_LINE)
+#, c-format
+msgid "Line %d"
+msgstr "Linha %d"
+
+#. Resource IDs: (IDS_WS_SAVE_OPENDIFF)
+msgid "Open in the comparer"
+msgstr "Abrir no comparador"
+
+#. Resource IDs: (IDS_WS_SAVE_STEP3)
+msgid "Tell what you did"
+msgstr "Conte o que você fez"
+
+#. Resource IDs: (IDS_WS_SAVE_CUE)
+msgid "E.g.: Fixed the save button"
+msgstr "Ex.: Corrigi o botão de salvar"
+
+#. Resource IDs: (IDS_WS_SAVE_DETAILS)
+msgid "More details (optional)"
+msgstr "Mais detalhes (opcional)"
+
+#. Resource IDs: (IDS_WS_SAVE_BTN)
+#, c-format
+msgid "Save %d files"
+msgstr "Salvar %d arquivos"
+
+#. Resource IDs: (IDS_WS_SAVE_BTN1)
+msgid "Save 1 file"
+msgstr "Salvar 1 arquivo"
+
+#. Resource IDs: (IDS_WS_SAVE_PUSH)
+msgid "Save and send"
+msgstr "Salvar e enviar"
+
+#. Resource IDs: (IDS_WS_SAVE_PUSH_TIP)
+msgid "Saves, then opens Push to send it to the server"
+msgstr "Salva e depois abre o Empurrar para mandar ao servidor"
+
+#. Resource IDs: (IDS_WS_SAVING)
+msgid "Saving..."
+msgstr "Salvando..."
+
+#. Resource IDs: (IDS_WS_SAVE_NEEDMSG)
+msgid "First write what you changed"
+msgstr "Escreva primeiro o que você mudou"
+
+#. Resource IDs: (IDS_WS_SAVE_NEEDFILE)
+msgid "Choose at least one file"
+msgstr "Escolha pelo menos um arquivo"
+
+#. Resource IDs: (IDS_WS_SAVE_CONFLICTS)
+msgid "Fix the conflicts (files with !) before saving"
+msgstr "Resolva os conflitos (arquivos com !) antes de salvar"
+
+#. Resource IDs: (IDS_WS_SAVE_MERGING)
+msgid "You are finishing a merge, so all files are saved together."
+msgstr "Você está terminando uma combinação, então todos os arquivos são salvos juntos."
+
+#. Resource IDs: (IDS_WS_SAVE_DONE)
+#, c-format
+msgid "Saved! %d files are now in the history."
+msgstr "Salvo! %d arquivos estão agora no histórico."
+
+#. Resource IDs: (IDS_WS_SAVE_DONE1)
+msgid "Saved! 1 file is now in the history."
+msgstr "Salvo! 1 arquivo está agora no histórico."
+
+#. Resource IDs: (IDS_WS_SAVE_FAIL)
+msgid "Git could not save your changes:"
+msgstr "O Git não conseguiu salvar suas mudanças:"
+
+#. Resource IDs: (IDS_WS_SAVE_NOTHING)
+msgid "Nothing to save: there are no changes."
+msgstr "Nada para salvar: não há mudanças."
+
+#. Resource IDs: (IDS_WS_SAVE_NONAME)
+msgid "Git doesn't know your name yet: set it in Settings > Git"
+msgstr "O Git ainda não sabe seu nome: configure em Preferências > Git"
+
+#. Resource IDs: (IDS_WS_SAVE_HINT)
+msgid "Ctrl+Enter saves"
+msgstr "Ctrl+Enter salva"
+
+#. Resource IDs: (IDS_WS_SAVE_LONG)
+msgid "Short titles are easier to read: try to stay under 72 letters and put the rest in the details."
+msgstr "Títulos curtos são mais fáceis de ler: tente ficar abaixo de 72 letras e coloque o resto nos detalhes."
