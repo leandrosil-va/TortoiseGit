@@ -1206,7 +1206,25 @@ void CBaseView::ScrollToLine(int nNewTopLine, BOOL bTrackScrollBar /*= TRUE*/)
 
 void CBaseView::DrawMargin(CDC *pdc, const CRect &rect, int nLineIndex)
 {
-	pdc->FillSolidRect(rect, CTheme::Instance().GetThemeColor(::GetSysColor(COLOR_SCROLLBAR)));
+	COLORREF crMarginBk = CTheme::Instance().GetThemeColor(::GetSysColor(COLOR_SCROLLBAR));
+	COLORREF crMarginText = CTheme::Instance().IsDarkTheme() ? CTheme::darkTextColor : GetSysColor(COLOR_WINDOWTEXT);
+	if (!CTheme::Instance().IsHighContrastMode())
+	{
+		// modern look: the margin uses the background of the line it belongs to
+		// (like the gutter of a GitHub diff) and the line numbers are drawn muted
+		const bool bDarkColors = CTheme::Instance().IsDarkTheme();
+		DiffState marginState = DiffState::Unknown;
+		if ((nLineIndex >= 0) && (nLineIndex < GetLineCount()) && m_pViewData && m_pViewData->GetCount())
+		{
+			const int nMarginViewLine = GetViewLineForScreen(nLineIndex);
+			if ((nMarginViewLine >= 0) && (nMarginViewLine < m_pViewData->GetCount()))
+				marginState = m_pViewData->GetState(nMarginViewLine);
+		}
+		COLORREF crDummy;
+		CDiffColors::GetInstance().GetColors(marginState, bDarkColors, crMarginBk, crDummy);
+		crMarginText = bDarkColors ? DIFF_MARGIN_TEXT_DARK_COLOR : DIFF_MARGIN_TEXT_COLOR;
+	}
+	pdc->FillSolidRect(rect, crMarginBk);
 
 	if ((nLineIndex >= 0)&&(m_pViewData)&&(m_pViewData->GetCount()))
 	{
@@ -1335,8 +1353,8 @@ void CBaseView::DrawMargin(CDC *pdc, const CRect &rect, int nLineIndex)
 				}
 				if (!sLinenumber.IsEmpty())
 				{
-					pdc->SetBkColor(CTheme::Instance().GetThemeColor(::GetSysColor(COLOR_SCROLLBAR)));
-					pdc->SetTextColor(CTheme::Instance().IsDarkTheme() ? CTheme::darkTextColor : GetSysColor(COLOR_WINDOWTEXT));
+					pdc->SetBkColor(crMarginBk);
+					pdc->SetTextColor(crMarginText);
 
 					pdc->SelectObject(GetFont());
 					pdc->ExtTextOut(rect.left + iconWidth + CDPIAware::Instance().ScaleX(GetSafeHwnd(), 2), rect.top, ETO_CLIPPED, &rect, sLinenumber, nullptr);
@@ -1374,7 +1392,10 @@ void CBaseView::DrawHeader(CDC *pdc, const CRect &rect)
 	if (IsBottomViewGood())
 	{
 		CDiffColors::GetInstance().GetColors(DiffState::Normal, CTheme::Instance().IsDarkTheme() || CTheme::Instance().IsHighContrastModeDark(), crBk, crFg);
-		crBk = CTheme::Instance().GetThemeColor(::GetSysColor(COLOR_SCROLLBAR));
+		if (CTheme::Instance().IsHighContrastMode())
+			crBk = CTheme::Instance().GetThemeColor(::GetSysColor(COLOR_SCROLLBAR));
+		else
+			crBk = CTheme::Instance().IsDarkTheme() ? RGB(0x2B, 0x2B, 0x2B) : RGB(0xF6, 0xF8, 0xFA);
 	}
 	else
 	{
@@ -1411,10 +1432,24 @@ void CBaseView::DrawHeader(CDC *pdc, const CRect &rect)
 	titleRC.left = std::max<int>(rect.left + (rect.Width() - nStringLength) / 2, 1);
 	titleRC.top = rect.top + (HEADERHEIGHT / 2);
 	pdc->DrawText(sViewTitle, &titleRC, DT_HIDEPREFIX | DT_NOPREFIX | DT_SINGLELINE);
+	if (CTheme::Instance().IsHighContrastMode())
+	{
+		if (this->GetFocus() == this)
+			pdc->DrawEdge(textrect, EDGE_BUMP, BF_RECT);
+		else
+			pdc->DrawEdge(textrect, EDGE_ETCHED, BF_RECT);
+		return;
+	}
+	// modern flat header: a subtle separator line at the bottom,
+	// and an accent colored underline for the view which has the focus
+	const bool bDark = CTheme::Instance().IsDarkTheme();
+	const int borderWidth = std::max(1, CDPIAware::Instance().ScaleY(GetSafeHwnd(), 1));
+	pdc->FillSolidRect(textrect.left, textrect.bottom - borderWidth, textrect.Width(), borderWidth, bDark ? DIFF_BORDER_DARK_COLOR : DIFF_BORDER_COLOR);
 	if (this->GetFocus() == this)
-		pdc->DrawEdge(textrect, EDGE_BUMP, BF_RECT);
-	else
-		pdc->DrawEdge(textrect, EDGE_ETCHED, BF_RECT);
+	{
+		const int focusWidth = CDPIAware::Instance().ScaleY(GetSafeHwnd(), 2);
+		pdc->FillSolidRect(textrect.left, textrect.bottom - focusWidth, textrect.Width(), focusWidth, CTheme::GetAccentColor(bDark));
+	}
 }
 
 void CBaseView::OnDraw(CDC * pDC)

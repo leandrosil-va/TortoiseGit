@@ -35,6 +35,13 @@
 std::wstring GetMonitorSetupHash();
 
 /**
+ * Optional handler for Shift+F1 ("what is this window for?").
+ * Applications that ship a beginner guide (TortoiseGitProc: "Learn Git") set this
+ * at startup; it receives the dialog and its template id.
+ */
+inline void (*g_pfnLearnAboutDialog)(HWND hWnd, UINT nIDTemplate) = nullptr;
+
+/**
  * \ingroup TortoiseProc
  *
  * A template which can be used as the base-class of dialogs which form the main dialog
@@ -102,6 +109,17 @@ protected:
 			}
 			if (nVirtKey == 'D' && (GetKeyState(VK_CONTROL) & 0x8000) && (GetKeyState(VK_MENU) & 0x8000))
 				CTheme::Instance().SetDarkTheme(!CTheme::Instance().IsDarkTheme());
+			if (nVirtKey == VK_F1 && (GetKeyState(VK_SHIFT) & 0x8000) && g_pfnLearnAboutDialog)
+			{
+				UINT nIDTemplate = 0;
+				if constexpr (std::is_base_of_v<CDialog, BaseType>)
+				{
+					if (IS_INTRESOURCE(BaseType::m_lpszTemplateName))
+						nIDTemplate = static_cast<UINT>(reinterpret_cast<UINT_PTR>(BaseType::m_lpszTemplateName));
+				}
+				g_pfnLearnAboutDialog(BaseType::GetSafeHwnd(), nIDTemplate);
+				return TRUE;
+			}
 		}
 		return BaseType::PreTranslateMessage(pMsg);
 	}

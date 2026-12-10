@@ -113,6 +113,8 @@ enum class TGitShellCommand
 		Worktree,
 		DropNewWorktree,
 		Inaccessible,
+		LearnGit,
+		Workspace,
 };
 
 	// helper struct for context menu entries

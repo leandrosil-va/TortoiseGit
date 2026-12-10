@@ -620,7 +620,8 @@ public:
 
 protected:
 	void paintGraphLane(HDC hdc, int laneHeight, Lanes::LaneType type, bool rolledUp, int x1, int x2,
-									  const COLORREF& col,const COLORREF& activeColor, int top) ;
+									  const COLORREF& col,const COLORREF& activeColor, int top,
+									  COLORREF bkColor, bool isHead);
 	void DrawLine(HDC hdc, int x1, int y1, int x2, int y2){ ::MoveToEx(hdc, x1, y1, nullptr); ::LineTo(hdc, x2, y2); }
 	/**
 	* Save column widths to the registry

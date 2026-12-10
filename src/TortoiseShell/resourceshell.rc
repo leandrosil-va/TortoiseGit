@@ -399,6 +399,10 @@ BEGIN
     IDS_MENUDESCBISECTGOOD  "Marks revision as good"
     IDS_MENUHELP            "&Help"
     IDS_MENUDESCHELP        "Read the 'Daily Use Guide' before you are stuck..."
+    IDS_MENULEARNGIT        "Lea&rn Git"
+    IDS_MENUDESCLEARNGIT    "Learn what each Git function does, explained simply with pictures"
+    IDS_MENUWORKSPACE       "&Workspace"
+    IDS_MENUDESCWORKSPACE   "Open the Workspace: a friendly history graph, commit details and a help bubble for every button"
 END
 
 STRINGTABLE

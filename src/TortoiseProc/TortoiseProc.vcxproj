@@ -208,6 +208,10 @@
     <ClCompile Include="PatchViewDlg.cpp" />
     <ClCompile Include="Commands\AboutCommand.cpp" />
     <ClCompile Include="AboutDlg.cpp" />
+    <ClCompile Include="Commands\LearnGitCommand.cpp" />
+    <ClCompile Include="LearnGitDlg.cpp" />
+    <ClCompile Include="Commands\WorkspaceCommand.cpp" />
+    <ClCompile Include="WorkspaceDlg.cpp" />
     <ClCompile Include="Commands\BlameCommand.cpp" />
     <ClCompile Include="GitLogCache.cpp" />
     <ClCompile Include="GitLogListAction.cpp" />
@@ -530,6 +534,10 @@
     <ClInclude Include="PatchViewDlg.h" />
     <ClInclude Include="Commands\AboutCommand.h" />
     <ClInclude Include="AboutDlg.h" />
+    <ClInclude Include="Commands\LearnGitCommand.h" />
+    <ClInclude Include="LearnGitDlg.h" />
+    <ClInclude Include="Commands\WorkspaceCommand.h" />
+    <ClInclude Include="WorkspaceDlg.h" />
     <ClInclude Include="Commands\BlameCommand.h" />
     <ClInclude Include="gitlogcache.h" />
     <ClInclude Include="GitLogList.h" />

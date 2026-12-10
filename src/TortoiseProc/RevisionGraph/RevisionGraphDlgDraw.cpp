@@ -105,32 +105,39 @@ void CRevisionGraphWnd::DrawRoundedRect(GraphicsDevice& graphics, const Color& p
 
 	if (graphics.graphics)
 	{
+		// proper rounded rectangle (corner radius = radius / 2), anti-aliased
+		REAL diameter = radius;
+		if (diameter > rect.Height)
+			diameter = rect.Height;
+		if (diameter > rect.Width)
+			diameter = rect.Width;
+
 		GraphicsPath path;
-
-		if(mask & ROUND_UP)
+		if ((mask & ROUND_UP) && diameter >= 1.0f)
 		{
-			path.AddArc (points[0].X, points[1].Y, radius, radius, 180, 90);
-			path.AddArc (points[2].X, points[2].Y, radius, radius, 270, 90);
-		}else
-			path.AddLine(points[0].X, points[1].Y, points[3].X, points[2].Y);
-
-		if(mask & ROUND_DOWN)
-		{
-			path.AddArc (points[5].X, points[4].Y, radius, radius, 0, 90);
-			path.AddArc (points[7].X, points[7].Y, radius, radius, 90, 90);
-		}else
-		{
-			path.AddLine(points[3].X, points[3].Y, points[4].X, points[5].Y);
-			path.AddLine(points[4].X, points[5].Y, points[7].X, points[6].Y);
+			path.AddArc(rect.X, rect.Y, diameter, diameter, 180, 90);
+			path.AddArc(rect.GetRight() - diameter, rect.Y, diameter, diameter, 270, 90);
 		}
+		else
+			path.AddLine(rect.X, rect.Y, rect.GetRight(), rect.Y);
 
-		points[0].Y -= radius / 2;
-		path.AddLine (points[7], points[0]);
+		if ((mask & ROUND_DOWN) && diameter >= 1.0f)
+		{
+			path.AddArc(rect.GetRight() - diameter, rect.GetBottom() - diameter, diameter, diameter, 0, 90);
+			path.AddArc(rect.X, rect.GetBottom() - diameter, diameter, diameter, 90, 90);
+		}
+		else
+			path.AddLine(rect.GetRight(), rect.GetBottom(), rect.X, rect.GetBottom());
 
+		path.CloseFigure();
+
+		const SmoothingMode oldMode = graphics.graphics->GetSmoothingMode();
+		graphics.graphics->SetSmoothingMode(SmoothingModeAntiAlias);
 		if (brush)
 			graphics.graphics->FillPath (brush, &path);
 		if (pen)
 			graphics.graphics->DrawPath (pen, &path);
+		graphics.graphics->SetSmoothingMode(oldMode);
 	}
 	else if (graphics.pSVG)
 		graphics.pSVG->RoundedRectangle(static_cast<int>(rect.X), static_cast<int>(rect.Y), static_cast<int>(rect.Width), static_cast<int>(rect.Height), penColor, penWidth, fillColor, static_cast<int>(radius), mask);
@@ -294,7 +301,19 @@ void CRevisionGraphWnd::DrawConnections(GraphicsDevice& graphics, const CRect& /
 		graphics.graphics->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
 
 	float penwidth = 2*m_fZoomFactor<1? 1:2*m_fZoomFactor;
-	Gdiplus::Pen pen(CTheme::Instance().GetThemeColor(GetColorFromSysColor(COLOR_WINDOWTEXT)), penwidth);
+	// soft, muted connectors (system colors in high contrast mode)
+	Color lineColor;
+	if (CTheme::Instance().IsHighContrastMode())
+		lineColor = CTheme::Instance().GetThemeColor(GetColorFromSysColor(COLOR_WINDOWTEXT));
+	else if (CTheme::Instance().IsDarkTheme())
+		lineColor = Color(0x80, 0x88, 0x96);
+	else
+		lineColor = Color(0x9C, 0xA3, 0xAF);
+	Gdiplus::Pen pen(lineColor, penwidth);
+	pen.SetLineJoin(LineJoinRound);
+	pen.SetStartCap(LineCapRound);
+	pen.SetEndCap(LineCapRound);
+	Gdiplus::SolidBrush arrowBrush(lineColor);
 
 	// iterate over all visible lines
 	for (auto e : m_Graph.edges)
@@ -392,7 +411,10 @@ void CRevisionGraphWnd::DrawConnections(GraphicsDevice& graphics, const CRect& /
 		path.AddLines(arrows, 5);
 		path.SetFillMode(FillModeAlternate);
 		if(graphics.graphics)
+		{
+			graphics.graphics->FillPath(&arrowBrush, &path);
 			graphics.graphics->DrawPath(&pen, &path);
+		}
 		else if(graphics.pSVG)
 			graphics.pSVG->DrawPath(arrows, 5, Color(0,0,0), static_cast<int>(penwidth), Color(0, 0, 0));
 	}
@@ -451,27 +473,122 @@ inline static Gdiplus::Color GetBestContrastColor(COLORREF backgroundColor)
 
 #define COLORLINE(colRef) { GetColorRefColor(colRef), GetColorRefColor(colRef), { GetColorRefColor(colRef) }, { GetColorRefColor(colRef) }, { GetBestContrastColor(colRef) } }
 
-static AllColorsAndBrushes SetupColorsAndBrushes(CColors& colors)
+// linear interpolation between two colors, t = 0 -> from, t = 1 -> to
+static COLORREF BlendColor(COLORREF from, COLORREF to, float t)
+{
+	if (t < 0.0f)
+		t = 0.0f;
+	else if (t > 1.0f)
+		t = 1.0f;
+	const auto lerp = [t](BYTE a, BYTE b) { return static_cast<BYTE>(static_cast<float>(a) + (static_cast<float>(b) - static_cast<float>(a)) * t + 0.5f); };
+	return RGB(lerp(GetRValue(from), GetRValue(to)), lerp(GetGValue(from), GetGValue(to)), lerp(GetBValue(from), GetBValue(to)));
+}
+
+// perceived brightness 0..255
+static int GetColorBrightness(COLORREF col)
+{
+	return (GetRValue(col) * 299 + GetGValue(col) * 587 + GetBValue(col) * 114) / 1000;
+}
+
+// The default palette is readable on light and dark backgrounds, so in dark mode
+// only (user configured) colors that are too dark get their lightness inverted.
+static COLORREF AdaptColorForTheme(COLORREF col)
+{
+	const auto& theme = CTheme::Instance();
+	if (!theme.IsDarkTheme())
+		return theme.GetThemeColor(col, true);
+	float hue = 0.0f, saturation = 0.0f, lightness = 0.0f;
+	CTheme::RGBtoHSL(col, hue, saturation, lightness);
+	if (lightness < 35.0f)
+		return theme.GetThemeColor(col, true);
+	return col;
+}
+
+struct NodeColors
+{
+	COLORREF border;
+	COLORREF fill;
+	COLORREF text;
+};
+
+// soft tinted fill, stronger border of the same hue, readable text; emphasized nodes use a solid fill
+static NodeColors GetNodeColors(COLORREF base, COLORREF bkColor, bool dark, bool emphasized)
+{
+	base = AdaptColorForTheme(base);
+	if (emphasized)
+		return { BlendColor(base, dark ? RGB(255, 255, 255) : RGB(0, 0, 0), 0.25f), base, GetColorBrightness(base) > 160 ? RGB(0x1F, 0x29, 0x37) : RGB(255, 255, 255) };
+
+	float hue = 0.0f, saturation = 0.0f, lightness = 0.0f;
+	CTheme::RGBtoHSL(base, hue, saturation, lightness);
+	const COLORREF border = (!dark && lightness > 70.0f) ? BlendColor(base, RGB(0, 0, 0), 0.35f) : base; // very light (legacy) colors need a darker border
+	const COLORREF fill = BlendColor(bkColor, base, dark ? 0.30f : 0.20f);
+	const COLORREF text = dark ? BlendColor(base, RGB(255, 255, 255), 0.65f) : BlendColor(base, RGB(0, 0, 0), 0.6f);
+	return { border, fill, text };
+}
+
+#define MODERNLINE(nc, width) { GetColorRefColor((nc).border), GetColorRefColor((nc).fill), { GetColorRefColor((nc).border), (width) }, { GetColorRefColor((nc).fill) }, { GetColorRefColor((nc).text) } }
+
+static AllColorsAndBrushes SetupColorsAndBrushes(CColors& colors, Gdiplus::REAL penWidth)
 {
 	DWORD revGraphUseLocalForCur = CRegDWORD(L"Software\\TortoiseGit\\TortoiseProc\\Graph\\RevGraphUseLocalForCur");
 
-	Color background;
-	background.SetFromCOLORREF(GetSysColor(COLOR_WINDOW));
-	Color brightColor = LimitedScaleColor(background, RGB(255, 0, 0), 0.9f);
+	if (CTheme::Instance().IsHighContrastMode())
+	{
+		// keep system colors and the classic look in high contrast mode
+		Color background;
+		background.SetFromCOLORREF(GetSysColor(COLOR_WINDOW));
+		Color brightColor = LimitedScaleColor(background, RGB(255, 0, 0), 0.9f);
+
+		return {
+			{ background, brightColor, { background, 1.0F }, { brightColor }, { GetBestContrastColor(GetSysColor(COLOR_WINDOW)) } },
+			COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(revGraphUseLocalForCur ? colors.LocalBranch : colors.CurrentBranch), true)),
+			COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(colors.LocalBranch), true)),
+			COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(colors.RemoteBranch), true)),
+			COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(colors.Tag), true)),
+			COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(colors.Stash), true)),
+			COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(colors.BisectGood), true)),
+			COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(colors.BisectBad), true)),
+			COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(colors.BisectBad), true)),
+			COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(colors.NoteNode), true)),
+			COLORLINE(CTheme::Instance().GetThemeColor(RGB(0xEC, 0x48, 0x99), true)),
+			COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(colors.OtherRef), true)),
+		};
+	}
+
+	const bool dark = CTheme::Instance().IsDarkTheme();
+	const COLORREF bkColor = dark ? CTheme::darkBkColor : GetSysColor(COLOR_WINDOW);
+
+	// plain commits: neutral card
+	const NodeColors commit = {
+		dark ? RGB(0x4B, 0x4B, 0x4B) : RGB(0xD1, 0xD5, 0xDB),
+		dark ? RGB(0x2B, 0x2B, 0x2B) : RGB(0xF9, 0xFA, 0xFB),
+		dark ? RGB(0xDD, 0xDD, 0xDD) : RGB(0x1F, 0x29, 0x37)
+	};
+	const NodeColors currentBranch = GetNodeColors(colors.GetColor(revGraphUseLocalForCur ? colors.LocalBranch : colors.CurrentBranch), bkColor, dark, !revGraphUseLocalForCur);
+	const NodeColors localBranch = GetNodeColors(colors.GetColor(colors.LocalBranch), bkColor, dark, false);
+	const NodeColors remoteBranch = GetNodeColors(colors.GetColor(colors.RemoteBranch), bkColor, dark, false);
+	const NodeColors tag = GetNodeColors(colors.GetColor(colors.Tag), bkColor, dark, false);
+	const NodeColors stash = GetNodeColors(colors.GetColor(colors.Stash), bkColor, dark, false);
+	const NodeColors bisectGood = GetNodeColors(colors.GetColor(colors.BisectGood), bkColor, dark, false);
+	const NodeColors bisectBad = GetNodeColors(colors.GetColor(colors.BisectBad), bkColor, dark, false);
+	const NodeColors bisectSkip = GetNodeColors(colors.GetColor(colors.BisectSkip), bkColor, dark, false);
+	const NodeColors notes = GetNodeColors(colors.GetColor(colors.NoteNode), bkColor, dark, false);
+	const NodeColors superProject = GetNodeColors(RGB(0xEC, 0x48, 0x99), bkColor, dark, false);
+	const NodeColors other = GetNodeColors(colors.GetColor(colors.OtherRef), bkColor, dark, false);
 
 	return {
-		{ background, brightColor, { background, 1.0F }, { brightColor }, { GetBestContrastColor(GetSysColor(COLOR_WINDOW)) } },
-		COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(revGraphUseLocalForCur ? colors.LocalBranch : colors.CurrentBranch), true)),
-		COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(colors.LocalBranch), true)),
-		COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(colors.RemoteBranch), true)),
-		COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(colors.Tag), true)),
-		COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(colors.Stash), true)),
-		COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(colors.BisectGood), true)),
-		COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(colors.BisectBad), true)),
-		COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(colors.BisectBad), true)),
-		COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(colors.NoteNode), true)),
-		COLORLINE(CTheme::Instance().GetThemeColor(RGB(246, 153, 253), true)),
-		COLORLINE(CTheme::Instance().GetThemeColor(colors.GetColor(colors.OtherRef), true)),
+		MODERNLINE(commit, penWidth),
+		MODERNLINE(currentBranch, penWidth),
+		MODERNLINE(localBranch, penWidth),
+		MODERNLINE(remoteBranch, penWidth),
+		MODERNLINE(tag, penWidth),
+		MODERNLINE(stash, penWidth),
+		MODERNLINE(bisectGood, penWidth),
+		MODERNLINE(bisectBad, penWidth),
+		MODERNLINE(bisectSkip, penWidth),
+		MODERNLINE(notes, penWidth),
+		MODERNLINE(superProject, penWidth),
+		MODERNLINE(other, penWidth),
 	};
 }
 
@@ -522,7 +639,8 @@ void CRevisionGraphWnd::DrawTexts (GraphicsDevice& graphics, const CRect& /*logR
 	CString fontname = CAppUtils::GetLogFontName();
 
 	Gdiplus::Font font(fontname, static_cast<REAL>(m_nFontSize), FontStyleRegular);
-	auto colorsAndBrushes = SetupColorsAndBrushes(m_Colors);
+	const float nodePenWidth = 1.25f * m_fZoomFactor * CDPIAware::Instance().ScaleFactorX(GetSafeHwnd());
+	auto colorsAndBrushes = SetupColorsAndBrushes(m_Colors, static_cast<Gdiplus::REAL>(nodePenWidth < 1.0f ? 1.0f : nodePenWidth));
 
 	for (auto v : m_Graph.nodes)
 	{
@@ -612,11 +730,12 @@ void CRevisionGraphWnd::DrawTexts (GraphicsDevice& graphics, const CRect& /*logR
 		if (lines >= 1 && graphics.pGraphviz)
 			graphics.pGraphviz->EndDrawTableNode();
 
+		const bool highContrast = CTheme::Instance().IsHighContrastMode();
 		if ((m_SelectedEntry1 == v))
-			DrawMarker(graphics, noderect, mpLeft, 0, GetColorFromSysColor(COLOR_HIGHLIGHT), 1);
+			DrawMarker(graphics, noderect, mpLeft, 0, highContrast ? GetColorFromSysColor(COLOR_HIGHLIGHT) : Color(0x3B, 0x82, 0xF6), 1);
 
 		if ((m_SelectedEntry2 == v))
-			DrawMarker(graphics, noderect, mpLeft, 0, Color(136,0, 21), 2);
+			DrawMarker(graphics, noderect, mpLeft, 0, highContrast ? Color(136, 0, 21) : Color(0xEF, 0x44, 0x44), 2);
 	}
 }
 
@@ -631,7 +750,10 @@ void CRevisionGraphWnd::DrawGraph(GraphicsDevice& graphics, const CRect& rect, i
 			graphics.pDC = &memDC->GetDC();
 		}
 
-		graphics.pDC->FillSolidRect(rect, CTheme::Instance().GetThemeColor(GetSysColor(COLOR_WINDOW)));
+		if (CTheme::Instance().IsDarkTheme() && !CTheme::Instance().IsHighContrastMode())
+			graphics.pDC->FillSolidRect(rect, CTheme::darkBkColor);
+		else
+			graphics.pDC->FillSolidRect(rect, CTheme::Instance().GetThemeColor(GetSysColor(COLOR_WINDOW)));
 		graphics.pDC->SetBkMode(TRANSPARENT);
 	}
 

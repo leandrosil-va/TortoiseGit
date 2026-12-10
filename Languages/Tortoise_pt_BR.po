@@ -12573,3 +12573,829 @@ msgstr "{BugTraq}"
 #. Control id 65535)
 msgid "|"
 msgstr "|"
+
+#. Resource IDs: (IDS_LEARNGIT_TITLE)
+msgid "Learn Git"
+msgstr "Aprenda Git"
+
+#. Resource IDs: (IDS_LEARNGIT_SUBTITLE)
+msgid "Git explained simply"
+msgstr "Git explicado de um jeito simples"
+
+#. Resource IDs: (IDS_LEARNGIT_GROUP_START)
+msgid "Getting started"
+msgstr "Primeiros passos"
+
+#. Resource IDs: (IDS_LEARNGIT_GROUP_SAVE)
+msgid "Saving your work"
+msgstr "Salvando seu trabalho"
+
+#. Resource IDs: (IDS_LEARNGIT_GROUP_SHARE)
+msgid "Sharing with others"
+msgstr "Compartilhando com outras pessoas"
+
+#. Resource IDs: (IDS_LEARNGIT_GROUP_BRANCH)
+msgid "Branches"
+msgstr "Ramos (branches)"
+
+#. Resource IDs: (IDS_LEARNGIT_GROUP_UNDO)
+msgid "Undo and tidy up"
+msgstr "Desfazer e organizar"
+
+#. Resource IDs: (IDS_LEARNGIT_KID)
+msgid "Explained like you are 5"
+msgstr "Explicado como se você tivesse 5 anos"
+
+#. Resource IDs: (IDS_LEARNGIT_WHEN)
+msgid "When to use it"
+msgstr "Quando usar"
+
+#. Resource IDs: (IDS_LEARNGIT_TIP)
+msgid "Good to know"
+msgstr "Bom saber"
+
+#. Resource IDs: (IDS_LEARNGIT_TRY)
+msgid "Try it now"
+msgstr "Experimentar agora"
+
+#. Resource IDs: (IDS_LEARNGIT_PREV)
+msgid "Previous lesson"
+msgstr "Lição anterior"
+
+#. Resource IDs: (IDS_LEARNGIT_NEXT)
+msgid "Next lesson"
+msgstr "Próxima lição"
+
+#, c-format
+#. Resource IDs: (IDS_LEARNGIT_PROGRESS)
+msgid "Lesson %d of %d"
+msgstr "Lição %d de %d"
+
+#. Resource IDs: (IDS_LEARNGIT_TRYHINT_REPO)
+msgid "Open this guide from inside a Git folder to try it."
+msgstr "Abra este guia de dentro de uma pasta Git para experimentar."
+
+#. Resource IDs: (IDS_LEARNGIT_TRYHINT_FILE)
+msgid "Open this guide on a file inside a Git folder to try it."
+msgstr "Abra este guia sobre um arquivo de uma pasta Git para experimentar."
+
+#. Resource IDs: (IDS_LEARNGIT_TRYHINT_NONE)
+msgid "This one happens by itself. TortoiseGit will guide you when it does."
+msgstr "Isso acontece sozinho. O TortoiseGit vai te guiar quando acontecer."
+
+#. Resource IDs: (IDS_LEARNGIT_KEYS)
+msgid "Tip: press Shift+F1 in any TortoiseGit window to learn what it does."
+msgstr "Dica: aperte Shift+F1 em qualquer janela do TortoiseGit para saber para que ela serve."
+
+#. Resource IDs: (IDS_LEARNGIT_AREA_WORK)
+msgid "Your folder"
+msgstr "Sua pasta"
+
+#. Resource IDs: (IDS_LEARNGIT_AREA_STAGE)
+msgid "Ready box"
+msgstr "Caixa de prontos"
+
+#. Resource IDs: (IDS_LEARNGIT_AREA_LOCAL)
+msgid "Your history"
+msgstr "Seu histórico"
+
+#. Resource IDs: (IDS_LEARNGIT_AREA_REMOTE)
+msgid "Server"
+msgstr "Servidor"
+
+#. Resource IDs: (IDS_LEARNGIT_AREA_STASH)
+msgid "Drawer"
+msgstr "Gaveta"
+
+#. Resource IDs: (IDS_LEARNGIT_ST_CHANGED)
+msgid "changed"
+msgstr "alterado"
+
+#. Resource IDs: (IDS_LEARNGIT_ST_NEW)
+msgid "new"
+msgstr "novo"
+
+#. Resource IDs: (IDS_LEARNGIT_ST_SAME)
+msgid "unchanged"
+msgstr "sem mudança"
+
+#. Resource IDs: (IDS_LEARNGIT_REPO_TITLE)
+msgid "Repository"
+msgstr "Repositório"
+
+#. Resource IDs: (IDS_LEARNGIT_REPO_TAG)
+msgid "A folder with a memory"
+msgstr "Uma pasta com memória"
+
+#. Resource IDs: (IDS_LEARNGIT_REPO_KID)
+msgid "A repository is like a magic notebook for your folder. Every time you save a moment, the notebook remembers exactly how everything looked, so you can always go back."
+msgstr "Um repositório é como um caderno mágico da sua pasta. Cada vez que você salva um momento, o caderno lembra exatamente como tudo estava, e você sempre pode voltar."
+
+#. Resource IDs: (IDS_LEARNGIT_REPO_WHEN)
+msgid "Use it once, when you start a new project and want Git to look after it."
+msgstr "Use uma vez, quando começar um projeto novo e quiser que o Git cuide dele."
+
+#. Resource IDs: (IDS_LEARNGIT_REPO_TIP)
+msgid "Create one with Git Create repository here. A hidden .git folder appears: that is the notebook, so never delete it."
+msgstr "Crie com Git Criar repositório aqui. Aparece uma pasta oculta .git: ela é o caderno, então nunca a apague."
+
+#. Resource IDs: (IDS_LEARNGIT_CLONE_TAG)
+msgid "Make your own copy of a project"
+msgstr "Faça sua própria cópia de um projeto"
+
+#. Resource IDs: (IDS_LEARNGIT_CLONE_KID)
+msgid "Your friend built a cool LEGO castle. Cloning gives you an exact copy of the castle, together with the instructions of how it was built, step by step."
+msgstr "Seu amigo montou um castelo de LEGO incrível. Clonar te dá uma cópia igualzinha do castelo, junto com as instruções de como ele foi montado, passo a passo."
+
+#. Resource IDs: (IDS_LEARNGIT_CLONE_WHEN)
+msgid "Use it when you want to work on a project that already exists on a server, like GitHub or GitLab."
+msgstr "Use quando quiser trabalhar num projeto que já existe num servidor, como GitHub ou GitLab."
+
+#. Resource IDs: (IDS_LEARNGIT_CLONE_TIP)
+msgid "You only clone once. After that, use Pull to get the new changes of your friends."
+msgstr "Você só clona uma vez. Depois disso, use Puxar (pull) para receber as novidades dos seus amigos."
+
+#. Resource IDs: (IDS_LEARNGIT_STATUS_TITLE)
+msgid "Check for modifications"
+msgstr "Verificar modificações"
+
+#. Resource IDs: (IDS_LEARNGIT_STATUS_TAG)
+msgid "See what you changed"
+msgstr "Veja o que você mudou"
+
+#. Resource IDs: (IDS_LEARNGIT_STATUS_KID)
+msgid "It is like a teacher checking your drawing: they circle what is new, what changed and what stayed the same."
+msgstr "É como a professora olhando seu desenho: ela circula o que é novo, o que mudou e o que ficou igual."
+
+#. Resource IDs: (IDS_LEARNGIT_STATUS_WHEN)
+msgid "Use it often, especially before saving a moment, to see exactly what you touched."
+msgstr "Use sempre, principalmente antes de salvar um momento, para ver exatamente o que você mexeu."
+
+#. Resource IDs: (IDS_LEARNGIT_STATUS_TIP)
+msgid "The little colored marks on your file icons tell the same story: green means saved, red means changed."
+msgstr "As marquinhas coloridas nos ícones dos arquivos contam a mesma história: verde é salvo, vermelho é alterado."
+
+#. Resource IDs: (IDS_LEARNGIT_ADD_TAG)
+msgid "Put new files in the ready box"
+msgstr "Coloque arquivos novos na caixa de prontos"
+
+#. Resource IDs: (IDS_LEARNGIT_ADD_KID)
+msgid "Imagine packing a lunch box. Add means: this sandwich goes in the box! Only what is in the box will be saved in the next moment."
+msgstr "Imagine arrumar a lancheira. Adicionar quer dizer: este sanduíche vai na lancheira! Só o que está na lancheira será salvo no próximo momento."
+
+#. Resource IDs: (IDS_LEARNGIT_ADD_WHEN)
+msgid "Use it when you create a new file that Git should start looking after."
+msgstr "Use quando criar um arquivo novo que o Git deve começar a cuidar."
+
+#. Resource IDs: (IDS_LEARNGIT_ADD_TIP)
+msgid "In the Commit window new files are added for you: just tick their checkbox."
+msgstr "Na janela de Submeter os arquivos novos são adicionados para você: é só marcar a caixinha deles."
+
+#. Resource IDs: (IDS_LEARNGIT_COMMIT_TAG)
+msgid "Save a moment in history"
+msgstr "Salve um momento na história"
+
+#. Resource IDs: (IDS_LEARNGIT_COMMIT_KID)
+msgid "Commit is like taking a photo of your work. Later you can look at all your photos and even go back to an old one."
+msgstr "Submeter (commit) é como tirar uma foto do seu trabalho. Depois você pode ver todas as suas fotos e até voltar para uma antiga."
+
+#. Resource IDs: (IDS_LEARNGIT_COMMIT_WHEN)
+msgid "Use it every time you finish a small piece of work that works. Small and often is best!"
+msgstr "Use toda vez que terminar um pedacinho de trabalho que funciona. Pequeno e frequente é o melhor!"
+
+#. Resource IDs: (IDS_LEARNGIT_COMMIT_TIP)
+msgid "Write a short message saying what you did, like Add login button. Your future self will thank you."
+msgstr "Escreva uma mensagem curta dizendo o que você fez, como Adiciona botão de login. Seu eu do futuro vai agradecer."
+
+#. Resource IDs: (IDS_LEARNGIT_DIFF_TAG)
+msgid "Spot the difference"
+msgstr "Ache as diferenças"
+
+#. Resource IDs: (IDS_LEARNGIT_DIFF_KID)
+msgid "Like the game spot the difference with two pictures: red shows what was taken away, green shows what was added."
+msgstr "É como o jogo dos sete erros com duas figuras: vermelho mostra o que foi tirado, verde mostra o que foi colocado."
+
+#. Resource IDs: (IDS_LEARNGIT_DIFF_WHEN)
+msgid "Use it before committing to check your changes, or to see what someone else changed."
+msgstr "Use antes do commit para conferir suas mudanças, ou para ver o que outra pessoa mudou."
+
+#. Resource IDs: (IDS_LEARNGIT_DIFF_TIP)
+msgid "Double-click a file in the Commit or Log window to see its differences side by side."
+msgstr "Dê dois cliques num arquivo na janela de Submeter ou de Log para ver as diferenças lado a lado."
+
+#. Resource IDs: (IDS_LEARNGIT_LOG_TAG)
+msgid "Look back in time"
+msgstr "Olhe para o passado"
+
+#. Resource IDs: (IDS_LEARNGIT_LOG_KID)
+msgid "The log is your photo album. Every photo has a date, a name and a little note saying what happened."
+msgstr "O log é o seu álbum de fotos. Cada foto tem uma data, um nome e um bilhetinho dizendo o que aconteceu."
+
+#. Resource IDs: (IDS_LEARNGIT_LOG_WHEN)
+msgid "Use it to find when something changed, who changed it, or to go back to an older version."
+msgstr "Use para descobrir quando algo mudou, quem mudou, ou para voltar a uma versão antiga."
+
+#. Resource IDs: (IDS_LEARNGIT_LOG_TIP)
+msgid "The colorful lines on the left show how branches split apart and join again."
+msgstr "As linhas coloridas à esquerda mostram como os ramos se separam e se juntam de novo."
+
+#. Resource IDs: (IDS_LEARNGIT_TAG_TAG)
+msgid "Put a sticker on an important moment"
+msgstr "Cole um adesivo num momento importante"
+
+#. Resource IDs: (IDS_LEARNGIT_TAG_KID)
+msgid "A tag is like a sticker on a special photo, for example my birthday, so it is easy to find again."
+msgstr "Uma tag é como um adesivo numa foto especial, por exemplo meu aniversário, para achar fácil de novo."
+
+#. Resource IDs: (IDS_LEARNGIT_TAG_WHEN)
+msgid "Use it to mark the versions you release, like v1.0."
+msgstr "Use para marcar as versões que você lança, como v1.0."
+
+#. Resource IDs: (IDS_LEARNGIT_TAG_TIP)
+msgid "Tags never move. Branches keep growing, tags stay where you put them."
+msgstr "Tags nunca se mexem. Os ramos continuam crescendo, as tags ficam onde você colocou."
+
+#. Resource IDs: (IDS_LEARNGIT_BLAME_TAG)
+msgid "Who wrote each line?"
+msgstr "Quem escreveu cada linha?"
+
+#. Resource IDs: (IDS_LEARNGIT_BLAME_KID)
+msgid "Blame shows a name next to each line, like signatures on a group drawing, so you know who to ask."
+msgstr "O blame mostra um nome ao lado de cada linha, como assinaturas num desenho feito em grupo, para você saber a quem perguntar."
+
+#. Resource IDs: (IDS_LEARNGIT_BLAME_WHEN)
+msgid "Use it to find out who changed a line, when, and why."
+msgstr "Use para descobrir quem mudou uma linha, quando e por quê."
+
+#. Resource IDs: (IDS_LEARNGIT_BLAME_TIP)
+msgid "It is not about blaming people: it helps you find the right person to talk to."
+msgstr "Não é para culpar ninguém: serve para achar a pessoa certa para conversar."
+
+#. Resource IDs: (IDS_LEARNGIT_PUSH_TAG)
+msgid "Send your work to the server"
+msgstr "Mande seu trabalho para o servidor"
+
+#. Resource IDs: (IDS_LEARNGIT_PUSH_KID)
+msgid "Push is like mailing a copy of your new photos to your friends, so everyone has them."
+msgstr "Empurrar (push) é como mandar pelo correio uma cópia das suas fotos novas para os amigos, para todo mundo ter."
+
+#. Resource IDs: (IDS_LEARNGIT_PUSH_WHEN)
+msgid "Use it after committing, when you want others to see your work."
+msgstr "Use depois do commit, quando quiser que os outros vejam seu trabalho."
+
+#. Resource IDs: (IDS_LEARNGIT_PUSH_TIP)
+msgid "If the server has news you do not have yet, Git asks you to Pull first. That is normal!"
+msgstr "Se o servidor tiver novidades que você ainda não tem, o Git pede para Puxar antes. Isso é normal!"
+
+#. Resource IDs: (IDS_LEARNGIT_FETCH_TAG)
+msgid "Peek at what is new"
+msgstr "Espie o que tem de novo"
+
+#. Resource IDs: (IDS_LEARNGIT_FETCH_KID)
+msgid "Fetch is like checking the mailbox: you bring the letters inside, but you do not open them yet. Your work stays exactly as it was."
+msgstr "Obter (fetch) é como olhar a caixa de correio: você traz as cartas para dentro, mas ainda não abre. Seu trabalho fica do jeitinho que estava."
+
+#. Resource IDs: (IDS_LEARNGIT_FETCH_WHEN)
+msgid "Use it when you want to see what others did, without changing your files."
+msgstr "Use quando quiser ver o que os outros fizeram, sem mudar seus arquivos."
+
+#. Resource IDs: (IDS_LEARNGIT_FETCH_TIP)
+msgid "After fetching, open the Log to look at the new commits before you mix them in."
+msgstr "Depois do fetch, abra o Log para olhar os commits novos antes de misturar com os seus."
+
+#. Resource IDs: (IDS_LEARNGIT_PULL_TAG)
+msgid "Get the news and mix it in"
+msgstr "Pegue as novidades e misture"
+
+#. Resource IDs: (IDS_LEARNGIT_PULL_KID)
+msgid "Pull is fetch plus opening the letters: you get the new work of your friends and put it right into your folder."
+msgstr "Puxar (pull) é o Obter mais abrir as cartas: você recebe o trabalho novo dos amigos e coloca direto na sua pasta."
+
+#. Resource IDs: (IDS_LEARNGIT_PULL_WHEN)
+msgid "Use it before you start working each day, so you begin with the newest version."
+msgstr "Use antes de começar a trabalhar todo dia, para começar com a versão mais nova."
+
+#. Resource IDs: (IDS_LEARNGIT_PULL_TIP)
+msgid "Commit your own work before pulling: it makes mixing much easier."
+msgstr "Faça commit do seu trabalho antes do pull: assim misturar fica bem mais fácil."
+
+#. Resource IDs: (IDS_LEARNGIT_BRANCH_TAG)
+msgid "Start a parallel story"
+msgstr "Comece uma história paralela"
+
+#. Resource IDs: (IDS_LEARNGIT_BRANCH_KID)
+msgid "A branch is like making a copy of your drawing to try something wild. If it looks great, you keep it. If not, the original is safe."
+msgstr "Um ramo é como fazer uma cópia do seu desenho para testar uma ideia maluca. Se ficar legal, você guarda. Se não, o original está seguro."
+
+#. Resource IDs: (IDS_LEARNGIT_BRANCH_WHEN)
+msgid "Use it whenever you start a new feature or an experiment."
+msgstr "Use sempre que começar uma funcionalidade nova ou um experimento."
+
+#. Resource IDs: (IDS_LEARNGIT_BRANCH_TIP)
+msgid "Give branches clear names, like new-menu or fix-crash."
+msgstr "Dê nomes claros aos ramos, como novo-menu ou corrige-travamento."
+
+#. Resource IDs: (IDS_LEARNGIT_SWITCH_TAG)
+msgid "Jump to another branch"
+msgstr "Pule para outro ramo"
+
+#. Resource IDs: (IDS_LEARNGIT_SWITCH_KID)
+msgid "Switching is like changing which drawing is on your desk. Your folder changes to show that drawing."
+msgstr "Trocar de ramo é como mudar qual desenho está em cima da mesa. Sua pasta muda para mostrar aquele desenho."
+
+#. Resource IDs: (IDS_LEARNGIT_SWITCH_WHEN)
+msgid "Use it to move between branches, for example back to main."
+msgstr "Use para andar entre os ramos, por exemplo para voltar ao main."
+
+#. Resource IDs: (IDS_LEARNGIT_SWITCH_TIP)
+msgid "Commit or stash your changes first, so nothing gets in the way."
+msgstr "Faça commit ou stash das suas mudanças antes, para nada atrapalhar."
+
+#. Resource IDs: (IDS_LEARNGIT_MERGE_TAG)
+msgid "Bring two stories together"
+msgstr "Junte duas histórias"
+
+#. Resource IDs: (IDS_LEARNGIT_MERGE_KID)
+msgid "Two friends each built part of a LEGO town. Merge puts both parts together into one big town."
+msgstr "Dois amigos montaram cada um uma parte de uma cidade de LEGO. O merge junta as duas partes numa cidade grandona."
+
+#. Resource IDs: (IDS_LEARNGIT_MERGE_WHEN)
+msgid "Use it when the work on a branch is done and you want it in your main branch."
+msgstr "Use quando o trabalho de um ramo estiver pronto e você quiser levar para o ramo principal."
+
+#. Resource IDs: (IDS_LEARNGIT_MERGE_TIP)
+msgid "First switch to the branch that should receive the changes, then merge the other one into it."
+msgstr "Primeiro troque para o ramo que vai receber as mudanças, depois faça o merge do outro nele."
+
+#. Resource IDs: (IDS_LEARNGIT_REBASE_TAG)
+msgid "Move your work on top of the newest version"
+msgstr "Coloque seu trabalho em cima da versão mais nova"
+
+#. Resource IDs: (IDS_LEARNGIT_REBASE_KID)
+msgid "Your friends added pages to the book while you wrote yours. Rebase moves your pages to the end, as if you had started writing just now."
+msgstr "Seus amigos colocaram páginas no livro enquanto você escrevia as suas. O rebase move suas páginas para o final, como se você tivesse começado a escrever agora."
+
+#. Resource IDs: (IDS_LEARNGIT_REBASE_WHEN)
+msgid "Use it to keep your branch up to date and the history in a straight, tidy line."
+msgstr "Use para manter seu ramo atualizado e o histórico numa linha reta e organizada."
+
+#. Resource IDs: (IDS_LEARNGIT_REBASE_TIP)
+msgid "Do not rebase work that you already pushed and others are using: it rewrites history."
+msgstr "Não faça rebase de trabalho que você já enviou e que outros estão usando: ele reescreve a história."
+
+#. Resource IDs: (IDS_LEARNGIT_CONFLICT_TAG)
+msgid "When two changes collide"
+msgstr "Quando duas mudanças se chocam"
+
+#. Resource IDs: (IDS_LEARNGIT_CONFLICT_KID)
+msgid "You and your friend colored the same spot of a drawing with different colors. Git cannot guess which color you want, so it asks you."
+msgstr "Você e seu amigo pintaram o mesmo pedaço do desenho com cores diferentes. O Git não adivinha qual cor você quer, então ele pergunta."
+
+#. Resource IDs: (IDS_LEARNGIT_CONFLICT_WHEN)
+msgid "Conflicts happen by themselves during merge, pull or rebase, when the same lines were changed."
+msgstr "Conflitos aparecem sozinhos no merge, pull ou rebase, quando as mesmas linhas foram mudadas."
+
+#. Resource IDs: (IDS_LEARNGIT_CONFLICT_TIP)
+msgid "Use Edit conflicts to pick the right parts, then mark the file as Resolved. Take a deep breath: it is easy!"
+msgstr "Use Editar conflitos para escolher as partes certas e depois marque o arquivo como Resolvido. Respire fundo: é fácil!"
+
+#. Resource IDs: (IDS_LEARNGIT_STASH_TAG)
+msgid "Put work aside for later"
+msgstr "Deixe o trabalho guardado para depois"
+
+#. Resource IDs: (IDS_LEARNGIT_STASH_KID)
+msgid "Stash is like putting your half-finished puzzle in a drawer so the table is clean. Later you take it out and continue."
+msgstr "Reservar (stash) é como guardar seu quebra-cabeça pela metade numa gaveta para a mesa ficar limpa. Depois você tira e continua."
+
+#. Resource IDs: (IDS_LEARNGIT_STASH_WHEN)
+msgid "Use it when you need a clean folder quickly, for example to switch branch or to pull."
+msgstr "Use quando precisar da pasta limpa rapidinho, por exemplo para trocar de ramo ou fazer pull."
+
+#. Resource IDs: (IDS_LEARNGIT_STASH_TIP)
+msgid "Use Stash Pop to take your work back out of the drawer."
+msgstr "Use \"Arrebentar Reserva\" (stash pop) para tirar seu trabalho de volta da gaveta."
+
+#. Resource IDs: (IDS_LEARNGIT_REVERT_TAG)
+msgid "Throw away changes you do not want"
+msgstr "Jogue fora mudanças que você não quer"
+
+#. Resource IDs: (IDS_LEARNGIT_REVERT_KID)
+msgid "You made a mess with your crayons. Revert is the magic eraser that brings the drawing back to the last photo you took."
+msgstr "Você fez bagunça com os gizes de cera. Reverter é a borracha mágica que volta o desenho para a última foto que você tirou."
+
+#. Resource IDs: (IDS_LEARNGIT_REVERT_WHEN)
+msgid "Use it when your changes to a file went wrong and you want the saved version back."
+msgstr "Use quando as mudanças num arquivo deram errado e você quer a versão salva de volta."
+
+#. Resource IDs: (IDS_LEARNGIT_REVERT_TIP)
+msgid "Careful: reverted changes are gone, unless you committed or stashed them before."
+msgstr "Cuidado: mudanças revertidas somem, a não ser que você tenha feito commit ou stash antes."
+
+#. Resource IDs: (IDS_LEARNGIT_RESET_TAG)
+msgid "Move back in time"
+msgstr "Volte no tempo"
+
+#. Resource IDs: (IDS_LEARNGIT_RESET_KID)
+msgid "Reset is a time machine for your branch: you pick an older photo and say this is where I am now."
+msgstr "Reset é uma máquina do tempo para o seu ramo: você escolhe uma foto antiga e diz é aqui que eu estou agora."
+
+#. Resource IDs: (IDS_LEARNGIT_RESET_WHEN)
+msgid "Use it to undo commits that you have not pushed yet."
+msgstr "Use para desfazer commits que você ainda não enviou."
+
+#. Resource IDs: (IDS_LEARNGIT_RESET_TIP)
+msgid "Do it from the Log: right-click a commit and choose Reset. Soft keeps your changes, Hard throws them away."
+msgstr "Faça pelo Log: clique com o botão direito num commit e escolha Reset. Soft mantém suas mudanças, Hard joga fora."
+
+#. Resource IDs: (IDS_MENULEARNGIT)
+msgid "Lea&rn Git"
+msgstr "Ap&renda Git"
+
+#. Resource IDs: (IDS_MENUDESCLEARNGIT)
+msgid "Learn what each Git function does, explained simply with pictures"
+msgstr "Aprenda para que serve cada função do Git, explicado de um jeito simples e com imagens"
+
+#. Resource IDs: (IDS_WS_TITLE)
+msgid "Workspace"
+msgstr "Área de trabalho"
+
+#. Resource IDs: (IDS_WS_REPOS)
+msgid "Projects"
+msgstr "Projetos"
+
+#. Resource IDs: (IDS_WS_OPENFOLDER)
+msgid "Open a folder..."
+msgstr "Abrir uma pasta..."
+
+#. Resource IDs: (IDS_WS_CLASSICLOG)
+msgid "Classic log"
+msgstr "Log clássico"
+
+#. Resource IDs: (IDS_WS_WELCOME_TITLE)
+msgid "Pick a project to start"
+msgstr "Escolha um projeto para começar"
+
+#. Resource IDs: (IDS_WS_WELCOME_TEXT)
+msgid "A project (a Git repository) is a folder with a memory: it keeps a photo of every moment you save. Open one to see its whole story, or download one from the internet."
+msgstr "Um projeto (um repositório Git) é uma pasta com memória: ela guarda uma foto de cada momento que você salva. Abra um para ver toda a história dele, ou baixe um da internet."
+
+#. Resource IDs: (IDS_WS_NOTAREPO)
+msgid "This folder has no Git memory yet"
+msgstr "Esta pasta ainda não tem memória do Git"
+
+#. Resource IDs: (IDS_WS_NOTAREPO_TEXT)
+msgid "Create a repository here to start saving moments of your work, or open another folder."
+msgstr "Crie um repositório aqui para começar a salvar momentos do seu trabalho, ou abra outra pasta."
+
+#. Resource IDs: (IDS_WS_CREATEREPO)
+msgid "Create repository here"
+msgstr "Criar repositório aqui"
+
+#. Resource IDs: (IDS_WS_CLONE)
+msgid "Clone from the internet"
+msgstr "Clonar da internet"
+
+#. Resource IDs: (IDS_WS_LOADING)
+msgid "Reading the story of this project..."
+msgstr "Lendo a história deste projeto..."
+
+#. Resource IDs: (IDS_WS_BRANCHES)
+msgid "branches"
+msgstr "ramos"
+
+#. Resource IDs: (IDS_WS_PEOPLE)
+msgid "people"
+msgstr "pessoas"
+
+#. Resource IDs: (IDS_WS_ACTIVITY)
+msgid "Last 12 weeks"
+msgstr "Últimas 12 semanas"
+
+#. Resource IDs: (IDS_WS_CHANGED)
+#, c-format
+msgid "%d changed"
+msgstr "%d alterados"
+
+#. Resource IDs: (IDS_WS_CLEAN)
+msgid "All saved"
+msgstr "Tudo salvo"
+
+#. Resource IDs: (IDS_WS_AHEAD)
+#, c-format
+msgid "%d to push"
+msgstr "%d para enviar"
+
+#. Resource IDs: (IDS_WS_BEHIND)
+#, c-format
+msgid "%d to pull"
+msgstr "%d para receber"
+
+#. Resource IDs: (IDS_WS_WIP)
+msgid "Changes not saved yet"
+msgstr "Mudanças ainda não salvas"
+
+#. Resource IDs: (IDS_WS_WIP_TEXT)
+msgid "These files are different from your last commit. When you like how they look, save them with Commit."
+msgstr "Estes arquivos estão diferentes do seu último commit. Quando gostar de como ficaram, salve-os com Submeter."
+
+#. Resource IDs: (IDS_WS_FILES)
+msgid "Files changed"
+msgstr "Arquivos alterados"
+
+#. Resource IDs: (IDS_WS_FILESHINT)
+msgid "Click a file to see exactly what changed."
+msgstr "Clique num arquivo para ver exatamente o que mudou."
+
+#. Resource IDs: (IDS_WS_HELP_WATCH)
+msgid "Watch how it works"
+msgstr "Ver como funciona"
+
+#. Resource IDs: (IDS_WS_HELP_DO)
+msgid "Do it now"
+msgstr "Fazer agora"
+
+#. Resource IDs: (IDS_WS_REFRESH)
+msgid "Try again"
+msgstr "Tentar de novo"
+
+#. Resource IDs: (IDS_WS_NOW)
+msgid "just now"
+msgstr "agora mesmo"
+
+#. Resource IDs: (IDS_WS_MINUTES)
+#, c-format
+msgid "%d min ago"
+msgstr "há %d min"
+
+#. Resource IDs: (IDS_WS_HOURS)
+#, c-format
+msgid "%d h ago"
+msgstr "há %d h"
+
+#. Resource IDs: (IDS_WS_YESTERDAY)
+msgid "yesterday"
+msgstr "ontem"
+
+#. Resource IDs: (IDS_WS_DAYS)
+#, c-format
+msgid "%d days ago"
+msgstr "há %d dias"
+
+#. Resource IDs: (IDS_WS_WEEKS)
+#, c-format
+msgid "%d weeks ago"
+msgstr "há %d semanas"
+
+#. Resource IDs: (IDS_WS_MONTHS)
+#, c-format
+msgid "%d months ago"
+msgstr "há %d meses"
+
+#. Resource IDs: (IDS_WS_YEARS)
+#, c-format
+msgid "%d years ago"
+msgstr "há %d anos"
+
+#. Resource IDs: (IDS_WS_MENU_COPYHASH)
+msgid "Copy commit id"
+msgstr "Copiar o id do commit"
+
+#. Resource IDs: (IDS_WS_MENU_BRANCH)
+msgid "Create a branch here..."
+msgstr "Criar uma branch aqui..."
+
+#. Resource IDs: (IDS_WS_MENU_TAG)
+msgid "Create a tag here..."
+msgstr "Criar uma tag aqui..."
+
+#. Resource IDs: (IDS_WS_MENU_BROWSE)
+msgid "Browse the files of this moment"
+msgstr "Ver os arquivos deste momento"
+
+#. Resource IDs: (IDS_WS_MENU_COMPARE)
+msgid "Show all changes of this commit"
+msgstr "Mostrar todas as mudanças deste commit"
+
+#. Resource IDs: (IDS_WS_MENU_SWITCH)
+msgid "Switch to this commit..."
+msgstr "Mudar para este commit..."
+
+#. Resource IDs: (IDS_WS_MENU_REMOVE)
+msgid "Remove from the list"
+msgstr "Remover da lista"
+
+#. Resource IDs: (IDS_WS_MENU_EXPLORER)
+msgid "Open in Explorer"
+msgstr "Abrir no Explorer"
+
+#. Resource IDs: (IDS_WS_EMPTYREPO)
+msgid "No commits yet. Save your first moment with Commit!"
+msgstr "Ainda não há commits. Salve seu primeiro momento com Submeter!"
+
+#. Resource IDs: (IDS_WS_SHOWING)
+#, c-format
+msgid "Showing the newest %d commits"
+msgstr "Mostrando os %d commits mais recentes"
+
+#. Resource IDs: (IDS_WS_HERE)
+msgid "you are here"
+msgstr "você está aqui"
+
+#. Resource IDs: (IDS_WS_ERROR)
+msgid "Could not read this repository"
+msgstr "Não foi possível ler este repositório"
+
+#. Resource IDs: (IDS_WS_MERGECOMMIT)
+msgid "Merge: two stories came together here"
+msgstr "Combinar: duas histórias se juntaram aqui"
+
+#. Resource IDs: (IDS_WS_HISTORY)
+msgid "History"
+msgstr "Histórico"
+
+#. Resource IDs: (IDS_WS_SELECTHINT)
+msgid "Pick a commit on the left to see what is inside."
+msgstr "Escolha um commit à esquerda para ver o que tem dentro."
+
+#. Resource IDs: (IDS_WS_COPIED)
+msgid "Copied!"
+msgstr "Copiado!"
+
+#. Resource IDs: (IDS_WS_FILESCOUNT)
+#, c-format
+msgid "%d files"
+msgstr "%d arquivos"
+
+#. Resource IDs: (IDS_MENUWORKSPACE)
+msgid "&Workspace"
+msgstr "Área de &trabalho"
+
+#. Resource IDs: (IDS_MENUDESCWORKSPACE)
+msgid "Open the Workspace: a friendly history graph, commit details and a help bubble for every button"
+msgstr "Abre a Área de trabalho: gráfico do histórico fácil de entender, detalhes dos commits e um balão de ajuda em cada botão"
+
+#. Resource IDs: (IDS_WS_WEEK)
+msgid "1 week ago"
+msgstr "há 1 semana"
+
+#. Resource IDs: (IDS_WS_MONTH)
+msgid "1 month ago"
+msgstr "há 1 mês"
+
+#. Resource IDs: (IDS_WS_YEAR)
+msgid "1 year ago"
+msgstr "há 1 ano"
+
+#. Resource IDs: (IDS_WS_ONECOMMIT)
+msgid "1 commit"
+msgstr "1 commit"
+
+#. Resource IDs: (IDS_WS_NCOMMITS)
+#, c-format
+msgid "%d commits"
+msgstr "%d commits"
+
+#. Resource IDs: (IDS_WS_WEEKOF)
+#, c-format
+msgid "Week of %s · click to see"
+msgstr "Semana de %s · clique para ver"
+
+#. Resource IDs: (IDS_WS_NOCOMMITSWEEK)
+msgid "No commits in that week"
+msgstr "Nenhum commit nessa semana"
+
+#. Resource IDs: (IDS_WS_ACT_VIEW)
+msgid "See changes"
+msgstr "Ver mudanças"
+
+#. Resource IDs: (IDS_WS_ACT_REVERTCOMMIT)
+msgid "Undo this commit"
+msgstr "Desfazer este commit"
+
+#. Resource IDs: (IDS_WS_ACT_RESET)
+msgid "Go back to here"
+msgstr "Voltar no tempo até aqui"
+
+#. Resource IDs: (IDS_WS_ACT_MORE)
+msgid "More options"
+msgstr "Mais opções"
+
+#. Resource IDs: (IDS_WS_ACT_UNDOALL)
+msgid "Undo changes..."
+msgstr "Desfazer mudanças..."
+
+#. Resource IDs: (IDS_WS_REVERTCOMMIT_ASK)
+#, c-format
+msgid "Undo the commit \"%s\"?\n\nGit makes the opposite changes in your folder, like an eraser. Nothing is deleted from the history: the old commit stays there, so you can always change your mind.\n\nAfterwards you save the undo with Commit."
+msgstr "Desfazer o commit \"%s\"?\n\nO Git faz as mudanças contrárias na sua pasta, como uma borracha. Nada é apagado do histórico: o commit antigo continua lá, então você sempre pode mudar de ideia.\n\nDepois você salva o desfazer com Submeter."
+
+#. Resource IDs: (IDS_WS_REVERTCOMMIT_MERGE)
+msgid "This commit joined two stories. The undo keeps the main line and takes out what came from the other branch."
+msgstr "Este commit juntou duas histórias. O desfazer mantém a linha principal e tira o que veio do outro ramo."
+
+#. Resource IDs: (IDS_WS_REVERTCOMMIT_DIRTY)
+msgid "You have changes that are not saved yet.\n\nSave them with Commit or put them aside with Stash first, so the undo does not get mixed with your work."
+msgstr "Você tem mudanças que ainda não foram salvas.\n\nSalve com Submeter ou guarde com Reservar antes, para o desfazer não se misturar com o seu trabalho."
+
+#. Resource IDs: (IDS_WS_REVERTCOMMIT_DONE)
+msgid "Done! The undo is in \"Changes not saved yet\".\n\nCheck it and save it with Commit."
+msgstr "Pronto! O desfazer está em \"Mudanças ainda não salvas\".\n\nConfira e salve com Submeter."
+
+#. Resource IDs: (IDS_WS_REVERTCOMMIT_FAIL)
+msgid "Git could not undo this commit by itself. This usually happens when newer changes touched the same lines. The files that need your help are marked with \"!\" in \"Changes not saved yet\"."
+msgstr "O Git não conseguiu desfazer este commit sozinho. Isso costuma acontecer quando mudanças mais novas mexeram nas mesmas linhas. Os arquivos que precisam da sua ajuda aparecem com \"!\" em \"Mudanças ainda não salvas\"."
+
+#. Resource IDs: (IDS_WS_REVERT_BTN)
+msgid "Undo it"
+msgstr "Desfazer"
+
+#. Resource IDs: (IDS_WS_LATER)
+msgid "Later"
+msgstr "Depois"
+
+#. Resource IDs: (IDS_WS_RESET_DONE)
+msgid "Done! Your branch went back in time."
+msgstr "Pronto! Seu ramo voltou no tempo."
+
+#. Resource IDs: (IDS_WS_F_DIFF)
+msgid "See what changed"
+msgstr "Ver o que mudou"
+
+#. Resource IDs: (IDS_WS_F_OPEN)
+msgid "Open the file"
+msgstr "Abrir o arquivo"
+
+#. Resource IDs: (IDS_WS_F_EXPLORER)
+msgid "Show in Explorer"
+msgstr "Mostrar no Explorer"
+
+#. Resource IDs: (IDS_WS_F_UNDO)
+msgid "Undo my changes to this file..."
+msgstr "Desfazer minhas mudanças neste arquivo..."
+
+#. Resource IDs: (IDS_WS_F_ADD)
+msgid "Start tracking this file (add)"
+msgstr "Começar a acompanhar este arquivo (add)"
+
+#. Resource IDs: (IDS_WS_F_IGNORE)
+msgid "Ignore this file..."
+msgstr "Ignorar este arquivo..."
+
+#. Resource IDs: (IDS_WS_F_RESOLVE)
+msgid "Fix the conflict..."
+msgstr "Resolver o conflito..."
+
+#. Resource IDs: (IDS_WS_F_RESOLVED)
+msgid "Mark the conflict as fixed"
+msgstr "Marcar o conflito como resolvido"
+
+#. Resource IDs: (IDS_WS_F_HISTORY)
+msgid "History of this file"
+msgstr "Histórico deste arquivo"
+
+#. Resource IDs: (IDS_WS_F_BLAME)
+msgid "Who wrote each line (blame)"
+msgstr "Quem escreveu cada linha (blame)"
+
+#. Resource IDs: (IDS_WS_F_COPYPATH)
+msgid "Copy the path"
+msgstr "Copiar o caminho"
+
+#. Resource IDs: (IDS_WS_F_RESTORE)
+msgid "Bring back this version"
+msgstr "Trazer de volta esta versão"
+
+#. Resource IDs: (IDS_WS_F_RESTOREBEFORE)
+msgid "Bring back the version from before this commit"
+msgstr "Trazer de volta a versão de antes deste commit"
+
+#. Resource IDs: (IDS_WS_F_SAVEAS)
+msgid "Save this version as..."
+msgstr "Salvar esta versão como..."
+
+#. Resource IDs: (IDS_WS_F_RESTORE_ASK)
+#, c-format
+msgid "Bring back \"%s\" as it was in the commit \"%s\"?\n\nThe file in your folder is replaced by that version. Changes you made to it and did not save yet are lost.\n\nThe history does not change: if you like the result, save it with Commit."
+msgstr "Trazer de volta \"%s\" como estava no commit \"%s\"?\n\nO arquivo na sua pasta é trocado por aquela versão. Mudanças que você fez nele e ainda não salvou serão perdidas.\n\nO histórico não muda: se gostar do resultado, salve com Submeter."
+
+#. Resource IDs: (IDS_WS_F_RESTOREBEFORE_ASK)
+#, c-format
+msgid "Bring back \"%s\" as it was before the commit \"%s\"?\n\nThe file in your folder is replaced by that older version. Changes you made to it and did not save yet are lost.\n\nThe history does not change: if you like the result, save it with Commit."
+msgstr "Trazer de volta \"%s\" como estava antes do commit \"%s\"?\n\nO arquivo na sua pasta é trocado por aquela versão mais antiga. Mudanças que você fez nele e ainda não salvou serão perdidas.\n\nO histórico não muda: se gostar do resultado, salve com Submeter."
+
+#. Resource IDs: (IDS_WS_F_RESTORE_BTN)
+msgid "Bring it back"
+msgstr "Trazer de volta"
+
+#. Resource IDs: (IDS_WS_F_RESTORE_DONE)
+#, c-format
+msgid "\"%s\" is back! Save it with Commit if you like it."
+msgstr "\"%s\" voltou! Salve com Submeter se gostar."
+
+#. Resource IDs: (IDS_WS_F_NOTBEFORE)
+msgid "This file did not exist before this commit."
+msgstr "Este arquivo ainda não existia antes deste commit."
+
+#. Resource IDs: (IDS_WS_F_ERROR)
+msgid "Something went wrong:"
+msgstr "Algo deu errado:"

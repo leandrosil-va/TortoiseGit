@@ -390,26 +390,75 @@ void CGitLogListBase::FillBackGround(HDC hdc, DWORD_PTR Index, CRect &rect)
 	}
 }
 
-void DrawTrackingRoundRect(HDC hdc, CRect rect, HBRUSH brush, COLORREF darkColor)
+// linear interpolation between two colors, t = 0 -> from, t = 1 -> to
+static COLORREF BlendColor(COLORREF from, COLORREF to, float t)
 {
-	POINT point = { 4, 4 };
-	CRect rt2 = rect;
-	rt2.DeflateRect(1, 1);
-	rt2.OffsetRect(2, 2);
+	if (t < 0.0f)
+		t = 0.0f;
+	else if (t > 1.0f)
+		t = 1.0f;
+	const auto lerp = [t](BYTE a, BYTE b) { return static_cast<BYTE>(static_cast<float>(a) + (static_cast<float>(b) - static_cast<float>(a)) * t + 0.5f); };
+	return RGB(lerp(GetRValue(from), GetRValue(to)), lerp(GetGValue(from), GetGValue(to)), lerp(GetBValue(from), GetBValue(to)));
+}
 
-	HPEN nullPen = ::CreatePen(PS_NULL, 0, 0);
-	HPEN oldpen = static_cast<HPEN>(::SelectObject(hdc, nullPen));
-	HBRUSH darkBrush = static_cast<HBRUSH>(::CreateSolidBrush(darkColor));
-	HBRUSH oldbrush = static_cast<HBRUSH>(::SelectObject(hdc, darkBrush));
-	::RoundRect(hdc, rt2.left, rt2.top, rt2.right, rt2.bottom, point.x, point.y);
+// perceived brightness 0..255
+static int GetColorBrightness(COLORREF col)
+{
+	return (GetRValue(col) * 299 + GetGValue(col) * 587 + GetBValue(col) * 114) / 1000;
+}
 
-	::SelectObject(hdc, brush);
-	rt2.OffsetRect(-2, -2);
-	::RoundRect(hdc, rt2.left, rt2.top, rt2.right, rt2.bottom, point.x, point.y);
-	::SelectObject(hdc, oldbrush);
-	::SelectObject(hdc, oldpen);
-	::DeleteObject(nullPen);
-	::DeleteObject(darkBrush);
+static Gdiplus::Color ToGdiColor(COLORREF col, BYTE alpha = 255)
+{
+	return Gdiplus::Color(alpha, GetRValue(col), GetGValue(col), GetBValue(col));
+}
+
+static COLORREF GetListBackgroundColor()
+{
+	return CTheme::Instance().IsDarkTheme() ? CTheme::darkBkColor : ::GetSysColor(COLOR_WINDOW);
+}
+
+// Converts a (user configurable) graph/label color for the current theme.
+// The default palette is designed to be readable on light and dark backgrounds,
+// so in dark mode only colors that are too dark get their lightness inverted.
+// In high contrast mode and in light mode the previous behavior is kept.
+static COLORREF GetGraphDisplayColor(COLORREF col)
+{
+	const auto& theme = CTheme::Instance();
+	if (theme.IsHighContrastMode() || !theme.IsDarkTheme())
+		return theme.GetThemeColor(col, true);
+	float hue = 0.0f, saturation = 0.0f, lightness = 0.0f;
+	CTheme::RGBtoHSL(col, hue, saturation, lightness);
+	if (lightness < 35.0f)
+		return theme.GetThemeColor(col, true);
+	return col;
+}
+
+// rounded "pill" shape, optionally with an arrow tip on the right side (annotated tags)
+static void AddLabelPath(Gdiplus::GraphicsPath& path, const Gdiplus::RectF& rc, Gdiplus::REAL radius, Gdiplus::REAL arrowLen)
+{
+	Gdiplus::REAL diameter = radius * 2;
+	if (diameter > rc.Height)
+		diameter = rc.Height;
+	if (diameter > rc.Width)
+		diameter = rc.Width;
+	if (diameter < 1.0f)
+	{
+		path.AddRectangle(rc);
+		return;
+	}
+	path.AddArc(rc.X, rc.Y, diameter, diameter, 180.0f, 90.0f);
+	if (arrowLen > 0.0f && rc.Width > diameter / 2 + arrowLen)
+	{
+		path.AddLine(rc.GetRight() - arrowLen, rc.Y, rc.GetRight(), rc.Y + rc.Height / 2);
+		path.AddLine(rc.GetRight(), rc.Y + rc.Height / 2, rc.GetRight() - arrowLen, rc.GetBottom());
+	}
+	else
+	{
+		path.AddArc(rc.GetRight() - diameter, rc.Y, diameter, diameter, 270.0f, 90.0f);
+		path.AddArc(rc.GetRight() - diameter, rc.GetBottom() - diameter, diameter, diameter, 0.0f, 90.0f);
+	}
+	path.AddArc(rc.X, rc.GetBottom() - diameter, diameter, diameter, 90.0f, 90.0f);
+	path.CloseFigure();
 }
 
 void DrawUpstream(HDC hdc, CRect rect, COLORREF color, int bold)
@@ -520,138 +569,136 @@ void CGitLogListBase::DrawTagBranchMessage(NMLVCUSTOMDRAW* pLVCD, const CRect& r
 	W_Dc.Detach();
 }
 
-void CGitLogListBase::DrawTagBranch(HDC hdc, CDC& W_Dc, HTHEME hTheme, const CRect& rect, CRect& rt, LVITEM& rItem, GitRevLoglist* data, const std::vector<REFLABEL>& refList)
+void CGitLogListBase::DrawTagBranch(HDC hdc, CDC& /*W_Dc*/, HTHEME /*hTheme*/, const CRect& rect, CRect& rt, LVITEM& /*rItem*/, GitRevLoglist* data, const std::vector<REFLABEL>& refList)
 {
-	for (unsigned int i = 0; i < refList.size(); ++i)
+	const HWND hWnd = GetSafeHwnd();
+	const int padX = CDPIAware::Instance().ScaleX(hWnd, 7);
+	const int gapX = CDPIAware::Instance().ScaleX(hWnd, 3);
+	const int insetY = max(1, CDPIAware::Instance().ScaleY(hWnd, 2));
+	const int upstreamSpace = CDPIAware::Instance().ScaleX(hWnd, 6);
+	const int upstreamInsetY = CDPIAware::Instance().ScaleY(hWnd, 3);
+	const int shadowOffset = max(1, CDPIAware::Instance().ScaleX(hWnd, 2));
+	const auto borderWidth = static_cast<Gdiplus::REAL>(max(1.0f, CDPIAware::Instance().ScaleFactorX(hWnd)));
+	const bool highContrast = CTheme::Instance().IsHighContrastMode();
+	const bool dark = CTheme::Instance().IsDarkTheme();
+	const COLORREF bkColor = GetListBackgroundColor();
+
+	::SetBkMode(hdc, TRANSPARENT);
+
+	for (const auto& ref : refList)
 	{
-		CString shortname = !refList[i].simplifiedName.IsEmpty() ? refList[i].simplifiedName : refList[i].name;
-		HBRUSH brush = 0;
-		COLORREF colRef = refList[i].color;
-		const bool singleRemote = refList[i].singleRemote;
-		const bool hasTracking = refList[i].hasTracking;
-		CGit::REF_TYPE refType = refList[i].refType;
+		const CString shortname = !ref.simplifiedName.IsEmpty() ? ref.simplifiedName : ref.name;
+		if (shortname.IsEmpty() || rt.left >= rect.right)
+			continue;
 
-		//When row selected, ajust label color
-		if (!IsAppThemed())
+		const bool isCurrentBranch = ref.refType == CGit::REF_TYPE::LOCAL_BRANCH && !m_CurrentBranch.IsEmpty() && ref.name == m_CurrentBranch;
+		const bool isAnnotatedTag = ref.refType == CGit::REF_TYPE::ANNOTATED_TAG;
+
+		// the current branch (HEAD) is emphasized using a bold font and a solid accent fill
+		HGDIOBJ oldFont = nullptr;
+		if (isCurrentBranch && m_boldFont.GetSafeHandle())
+			oldFont = ::SelectObject(hdc, m_boldFont.GetSafeHandle());
+
+		SIZE size = { 0 };
+		GetTextExtentPoint32(hdc, shortname, shortname.GetLength(), &size);
+
+		const int labelHeight = max(1, static_cast<int>(rt.Height()) - 2 * insetY);
+		const int arrowLen = isAnnotatedTag ? max(3, labelHeight / 3) : 0;
+		const int leadingSpace = ref.singleRemote ? upstreamSpace : 0;
+
+		rt.SetRect(rt.left, rt.top, rt.left + padX + leadingSpace + size.cx + padX + arrowLen, rt.bottom);
+
+		int textpos = DT_CENTER;
+		if (rt.right > rect.right)
 		{
-			if (rItem.state & LVIS_SELECTED)
-				colRef = CColors::MixColors(colRef, ::GetSysColor(COLOR_HIGHLIGHT), 150);
+			rt.right = rect.right;
+			textpos = 0;
 		}
 
-		brush = ::CreateSolidBrush(colRef);
+		CRect textRect(rt.left + padX + leadingSpace, rt.top, rt.right - padX - arrowLen, rt.bottom);
+		if (textRect.right < textRect.left)
+			textRect.right = textRect.left;
 
-		if (!shortname.IsEmpty() && (rt.left < rect.right))
+		// determine colors: soft tinted fill, stronger border of the same hue, readable text
+		const COLORREF base = ref.color;
+		COLORREF fillColor;
+		COLORREF borderColor;
+		COLORREF textColor;
+		if (highContrast)
 		{
-			SIZE size = { 0 };
-			GetTextExtentPoint32(hdc, shortname, shortname.GetLength(), &size);
-
-			rt.SetRect(rt.left, rt.top, rt.left + size.cx, rt.bottom);
-			rt.right += 8;
-
-			int textpos = DT_CENTER;
-
-			if (rt.right > rect.right)
-			{
-				rt.right = rect.right;
-				textpos = 0;
-			}
-
-			CRect textRect = rt;
-
-			if (singleRemote)
-			{
-				rt.right += 5;
-				textRect.OffsetRect(5, 0);
-			}
-
-			if (hasTracking)
-				DrawTrackingRoundRect(hdc, rt, brush, m_Colors.Darken(colRef, 100));
-			else
-			{
-				//Fill interior of ref label
-				::FillRect(hdc, &rt, brush);
-			}
-
-			//Draw edge of label
-			CRect rectEdge = rt;
-
-			if (!hasTracking)
-			{
-				W_Dc.Draw3dRect(rectEdge, m_Colors.Lighten(colRef, 100), m_Colors.Darken(colRef, 100));
-				rectEdge.DeflateRect(1, 1);
-				W_Dc.Draw3dRect(rectEdge, m_Colors.Lighten(colRef, 50), m_Colors.Darken(colRef, 50));
-			}
-
-			if (refType == CGit::REF_TYPE::ANNOTATED_TAG)
-			{
-				rt.right += 8;
-				POINT trianglept[3] = { { rt.right - 8, rt.top }, { rt.right, (rt.top + rt.bottom) / 2 }, { rt.right - 8, rt.bottom } };
-				HRGN hrgn = ::CreatePolygonRgn(trianglept, 3, ALTERNATE);
-				::FillRgn(hdc, hrgn, brush);
-				::DeleteObject(hrgn);
-				::MoveToEx(hdc, trianglept[0].x - 1, trianglept[0].y, nullptr);
-				HPEN pen;
-				HPEN oldpen = static_cast<HPEN>(SelectObject(hdc, pen = ::CreatePen(PS_SOLID, 2, m_Colors.Lighten(colRef, 50))));
-				::LineTo(hdc, trianglept[1].x - 1, trianglept[1].y - 1);
-				::DeleteObject(pen);
-				SelectObject(hdc, pen = ::CreatePen(PS_SOLID, 2, m_Colors.Darken(colRef, 50)));
-				::LineTo(hdc, trianglept[2].x - 1, trianglept[2].y - 1);
-				::DeleteObject(pen);
-				SelectObject(hdc, pen = ::CreatePen(PS_SOLID, 2, colRef));
-				::MoveToEx(hdc, trianglept[0].x - 1, trianglept[2].y - 3, nullptr);
-				::LineTo(hdc, trianglept[0].x - 1, trianglept[0].y);
-				::DeleteObject(pen);
-				SelectObject(hdc, oldpen);
-			}
-
-			//Draw text inside label
-			const bool customColor = (colRef & 0xff) * 30 + ((colRef >> 8) & 0xff) * 59 + ((colRef >> 16) & 0xff) * 11 <= 12800; // check if dark background
-			if (!customColor && IsAppThemed())
-			{
-				int txtState = LISS_NORMAL;
-				if (rItem.state & LVIS_SELECTED)
-					txtState = LISS_SELECTED;
-
-				DTTOPTS opts = { 0 };
-				opts.dwSize = sizeof(opts);
-				opts.crText = GetSysColor(COLOR_WINDOWTEXT);
-				opts.dwFlags = DTT_TEXTCOLOR;
-				DrawThemeTextEx(hTheme, hdc, LVP_LISTITEM, txtState, shortname, -1, textpos | DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER, &textRect, &opts);
-			}
-			else
-			{
-				W_Dc.SetBkMode(TRANSPARENT);
-				if (customColor || (rItem.state & LVIS_SELECTED))
-				{
-					COLORREF clrNew = ::GetSysColor(COLOR_HIGHLIGHTTEXT);
-					COLORREF clrOld = ::SetTextColor(hdc,clrNew);
-					::DrawText(hdc, shortname, shortname.GetLength(), &textRect, textpos | DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER);
-					::SetTextColor(hdc,clrOld);
-				}
-				else
-				{
-					COLORREF clrOld = ::SetTextColor(hdc, CTheme::Instance().IsDarkTheme() ? CTheme::darkTextColor : GetSysColor(COLOR_WINDOWTEXT));
-					::DrawText(hdc, shortname, shortname.GetLength(), &textRect, textpos | DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER);
-					::SetTextColor(hdc, clrOld);
-				}
-			}
-
-			if (singleRemote)
-			{
-				COLORREF color = ::GetSysColor(customColor ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT);
-				const int bold = data->m_CommitHash == m_HeadHash ? 2 : 1;
-				CRect newRect;
-				newRect.SetRect(rt.left + 2, rt.top + 4, rt.left + 6, rt.bottom - 4);
-				DrawUpstream(hdc, newRect, color, bold);
-			}
-
-			if (!refList[i].fullName.IsEmpty())
-				m_RefLabelPosMap[refList[i].fullName] = rt;
-
-			rt.left = rt.right + 1;
+			fillColor = base;
+			borderColor = ::GetSysColor(COLOR_WINDOWTEXT);
+			textColor = GetColorBrightness(base) > 128 ? RGB(0, 0, 0) : RGB(255, 255, 255);
 		}
-		if (brush)
-			::DeleteObject(brush);
+		else if (isCurrentBranch)
+		{
+			fillColor = base;
+			borderColor = BlendColor(base, dark ? RGB(255, 255, 255) : RGB(0, 0, 0), 0.25f);
+			textColor = GetColorBrightness(base) > 160 ? RGB(0x1F, 0x29, 0x37) : RGB(255, 255, 255);
+		}
+		else
+		{
+			fillColor = BlendColor(bkColor, base, dark ? 0.28f : 0.18f);
+			float hue = 0.0f, saturation = 0.0f, lightness = 0.0f;
+			CTheme::RGBtoHSL(base, hue, saturation, lightness);
+			if (!dark && lightness > 70.0f)
+				borderColor = BlendColor(base, RGB(0, 0, 0), 0.35f); // very light (legacy) colors need a darker border
+			else
+				borderColor = base;
+			textColor = dark ? BlendColor(base, RGB(255, 255, 255), 0.6f) : BlendColor(base, RGB(0, 0, 0), 0.55f);
+		}
+
+		{
+			Gdiplus::Graphics graphics(hdc);
+			graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+			graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+
+			const Gdiplus::RectF pillRect(static_cast<Gdiplus::REAL>(rt.left) + borderWidth / 2,
+										  static_cast<Gdiplus::REAL>(rt.top + insetY) + borderWidth / 2,
+										  static_cast<Gdiplus::REAL>(rt.Width()) - borderWidth - (ref.hasTracking ? shadowOffset : 0),
+										  static_cast<Gdiplus::REAL>(labelHeight) - borderWidth - (ref.hasTracking ? shadowOffset : 0));
+			const Gdiplus::REAL radius = pillRect.Height / 2;
+
+			// local branch with a tracking branch: draw a soft "stacked" shadow behind the label
+			if (ref.hasTracking)
+			{
+				Gdiplus::RectF shadowRect = pillRect;
+				shadowRect.Offset(static_cast<Gdiplus::REAL>(shadowOffset), static_cast<Gdiplus::REAL>(shadowOffset));
+				Gdiplus::GraphicsPath shadowPath;
+				AddLabelPath(shadowPath, shadowRect, radius, static_cast<Gdiplus::REAL>(arrowLen));
+				Gdiplus::SolidBrush shadowBrush(ToGdiColor(borderColor, static_cast<BYTE>(highContrast ? 255 : 120)));
+				graphics.FillPath(&shadowBrush, &shadowPath);
+			}
+
+			Gdiplus::GraphicsPath path;
+			AddLabelPath(path, pillRect, radius, static_cast<Gdiplus::REAL>(arrowLen));
+			Gdiplus::SolidBrush fillBrush(ToGdiColor(fillColor));
+			graphics.FillPath(&fillBrush, &path);
+			Gdiplus::Pen borderPen(ToGdiColor(borderColor), borderWidth);
+			borderPen.SetLineJoin(Gdiplus::LineJoinRound);
+			graphics.DrawPath(&borderPen, &path);
+		}
+
+		// draw text inside label
+		const COLORREF clrOld = ::SetTextColor(hdc, textColor);
+		::DrawText(hdc, shortname, shortname.GetLength(), &textRect, textpos | DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+		::SetTextColor(hdc, clrOld);
+
+		if (ref.singleRemote)
+		{
+			const int bold = data->m_CommitHash == m_HeadHash ? 2 : 1;
+			CRect newRect;
+			newRect.SetRect(rt.left + padX - 2, rt.top + insetY + upstreamInsetY, rt.left + padX + 2, rt.bottom - insetY - upstreamInsetY);
+			DrawUpstream(hdc, newRect, textColor, bold);
+		}
+
+		if (oldFont)
+			::SelectObject(hdc, oldFont);
+
+		if (!ref.fullName.IsEmpty())
+			m_RefLabelPosMap[ref.fullName] = rt;
+
+		rt.left = rt.right + gapX;
 	}
 	rt.right = rect.right;
 }
@@ -661,13 +708,19 @@ Gdiplus::Color GetGdiColor(COLORREF col)
 	return Gdiplus::Color(GetRValue(col),GetGValue(col),GetBValue(col));
 }
 void CGitLogListBase::paintGraphLane(HDC hdc, int laneHeight, Lanes::LaneType type, bool rolledUp, int x1, int x2,
-										const COLORREF& col,const COLORREF& activeColor, int top
-										)
+										const COLORREF& col,const COLORREF& activeColor, int top,
+										COLORREF bkColor, bool isHead)
 {
 	const int h = laneHeight / 2;
 	const int m = (x1 + x2) / 2;
 	const int r = (x2 - x1) * m_NodeSize / 30;
-	const int d = 2 * r;
+
+	const float dpiScale = max(1.0f, CDPIAware::Instance().ScaleFactorX(GetSafeHwnd()));
+	// slightly thicker, DPI scaled lines
+	const auto lineWidth = static_cast<Gdiplus::REAL>((static_cast<float>(m_LineWidth) + 0.5f) * dpiScale);
+	// width of the ring in background color around nodes, makes them "pop"
+	const auto ringWidth = static_cast<Gdiplus::REAL>(1.5f * dpiScale);
+	const auto thinWidth = static_cast<Gdiplus::REAL>(1.25f * dpiScale);
 
 	#define P_CENTER		m , h+top
 	#define P_CENTER_0		m+r, h+top
@@ -716,7 +769,7 @@ void CGitLogListBase::paintGraphLane(HDC hdc, int laneHeight, Lanes::LaneType ty
 								GetGdiColor(activeColor),GetGdiColor(col));
 
 
-		Gdiplus::Pen mypen(&gradient, static_cast<Gdiplus::REAL>(m_LineWidth));
+		Gdiplus::Pen mypen(&gradient, lineWidth);
 		//Gdiplus::Pen mypen(Gdiplus::Color(0,0,0),2);
 
 		//graphics.DrawRectangle(&mypen,x1-(x2-x1)/2,top+h, x2-x1,laneHeight);
@@ -733,7 +786,7 @@ void CGitLogListBase::paintGraphLane(HDC hdc, int laneHeight, Lanes::LaneType ty
 								GetGdiColor(col),GetGdiColor(activeColor));
 
 
-		Gdiplus::Pen mypen(&gradient, static_cast<Gdiplus::REAL>(m_LineWidth));
+		Gdiplus::Pen mypen(&gradient, lineWidth);
 		//Gdiplus::Pen mypen(Gdiplus::Color(0,0,0),2);
 
 		//graphics.DrawRectangle(&mypen,x1-(x2-x1)/2,top+h, x2-x1,laneHeight);
@@ -751,7 +804,7 @@ void CGitLogListBase::paintGraphLane(HDC hdc, int laneHeight, Lanes::LaneType ty
 								Gdiplus::Point(P_90),
 								GetGdiColor(activeColor),GetGdiColor(col));
 
-		Gdiplus::Pen mypen(&gradient, static_cast<Gdiplus::REAL>(m_LineWidth));
+		Gdiplus::Pen mypen(&gradient, lineWidth);
 
 		graphics.DrawArc(&mypen,x1-(x2-x1)/2-1,top-h-1, x2-x1,laneHeight,0,90);
 
@@ -770,15 +823,7 @@ void CGitLogListBase::paintGraphLane(HDC hdc, int laneHeight, Lanes::LaneType ty
 	}
 
 
-	//static QPen myPen(Qt::black, 2); // fast path here
-	CPen pen;
-	pen.CreatePen(PS_SOLID,2,col);
-	//myPen.setColor(col);
-	HPEN oldpen = static_cast<HPEN>(::SelectObject(hdc, pen));
-
-	Gdiplus::Pen myPen(GetGdiColor(col), static_cast<Gdiplus::REAL>(m_LineWidth));
-
-	graphics.SetSmoothingMode(Gdiplus::SmoothingModeNone);
+	Gdiplus::Pen myPen(GetGdiColor(col), lineWidth);
 
 	//p->setPen(myPen);
 
@@ -887,83 +932,133 @@ void CGitLogListBase::paintGraphLane(HDC hdc, int laneHeight, Lanes::LaneType ty
 		break;
 	}
 
-	graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-
-	CBrush brush;
-	brush.CreateSolidBrush(col);
-	HBRUSH oldbrush = static_cast<HBRUSH>(::SelectObject(hdc, brush));
-
 	Gdiplus::SolidBrush myBrush(GetGdiColor(col));
-	Gdiplus::Pen myPen1(GetGdiColor(col), 1);
+	Gdiplus::SolidBrush bkBrush(GetGdiColor(bkColor));
+	Gdiplus::Pen myPen1(GetGdiColor(col), thinWidth);
+	myPen1.SetLineJoin(Gdiplus::LineJoinRound);
+
+	const auto cx = static_cast<Gdiplus::REAL>(m);
+	const auto cy = static_cast<Gdiplus::REAL>(h + top);
+	const auto nodeRadius = static_cast<Gdiplus::REAL>(max(1, r));
+	const auto fillCircle = [&](const Gdiplus::Brush& brush, Gdiplus::REAL radius) {
+		graphics.FillEllipse(&brush, cx - radius, cy - radius, 2 * radius, 2 * radius);
+	};
+	const auto strokeCircle = [&](const Gdiplus::Pen& pen, Gdiplus::REAL radius) {
+		if (radius < 0.5f)
+			radius = 0.5f;
+		graphics.DrawEllipse(&pen, cx - radius, cy - radius, 2 * radius, 2 * radius);
+	};
+	// rounded square, used for rolled up merges and boundary merges
+	const auto roundedSquarePath = [&](Gdiplus::GraphicsPath& path, Gdiplus::REAL radius) {
+		const Gdiplus::REAL corner = radius * 0.8f;
+		path.AddArc(cx - radius, cy - radius, corner, corner, 180.0f, 90.0f);
+		path.AddArc(cx + radius - corner, cy - radius, corner, corner, 270.0f, 90.0f);
+		path.AddArc(cx + radius - corner, cy + radius - corner, corner, corner, 0.0f, 90.0f);
+		path.AddArc(cx - radius, cy + radius - corner, corner, corner, 90.0f, 90.0f);
+		path.CloseFigure();
+	};
+
+	// highlight the HEAD commit with a soft halo
+	if (isHead)
+	{
+		switch (type) {
+		case Lanes::LaneType::ACTIVE:
+		case Lanes::LaneType::INITIAL:
+		case Lanes::LaneType::BRANCH:
+		case Lanes::LaneType::MERGE_FORK:
+		case Lanes::LaneType::MERGE_FORK_R:
+		case Lanes::LaneType::MERGE_FORK_L:
+		case Lanes::LaneType::MERGE_FORK_L_INITIAL:
+		{
+			Gdiplus::REAL haloRadius = nodeRadius + ringWidth + 2.5f * dpiScale;
+			const auto maxHaloRadius = static_cast<Gdiplus::REAL>(x2 - x1) / 2;
+			if (haloRadius > maxHaloRadius)
+				haloRadius = maxHaloRadius;
+			Gdiplus::SolidBrush haloBrush(ToGdiColor(col, 80));
+			fillCircle(haloBrush, haloRadius);
+			break;
+		}
+		default:
+			break;
+		}
+	}
+
 	// center symbol, e.g. rect or ellipse
 	switch (type) {
 	case Lanes::LaneType::ACTIVE:
 	case Lanes::LaneType::INITIAL:
 	case Lanes::LaneType::BRANCH:
-
-		//p->setPen(Qt::NoPen);
-		//p->setBrush(col);
-		graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+		// filled circle with a thin ring in background color
+		fillCircle(bkBrush, nodeRadius + ringWidth);
 		if (rolledUp)
-			graphics.DrawEllipse(&myPen1, R_CENTER);
+			strokeCircle(myPen1, nodeRadius - thinWidth / 2);
 		else
-			graphics.FillEllipse(&myBrush, R_CENTER);
-		//p->drawEllipse(R_CENTER);
+			fillCircle(myBrush, nodeRadius);
 		break;
 	case Lanes::LaneType::MERGE_FORK:
 	case Lanes::LaneType::MERGE_FORK_R:
 	case Lanes::LaneType::MERGE_FORK_L:
 	case Lanes::LaneType::MERGE_FORK_L_INITIAL:
-		//p->setPen(Qt::NoPen);
-		//p->setBrush(col);
-		//p->drawRect(R_CENTER);
-		graphics.SetSmoothingMode(Gdiplus::SmoothingModeNone);
+	{
+		// merges are slightly larger and hollow, so they are easy to distinguish
+		const Gdiplus::REAL mergeRadius = nodeRadius + 0.5f * dpiScale;
+		fillCircle(bkBrush, mergeRadius + ringWidth);
 		if (rolledUp)
-			graphics.DrawRectangle(&myPen1, R_CENTER);
+		{
+			Gdiplus::GraphicsPath path;
+			roundedSquarePath(path, mergeRadius - thinWidth / 2);
+			graphics.DrawPath(&myPen1, &path);
+		}
 		else
-			graphics.FillRectangle(&myBrush, R_CENTER);
+		{
+			fillCircle(myBrush, mergeRadius);
+			fillCircle(bkBrush, mergeRadius * 0.42f);
+		}
 		break;
+	}
 	case Lanes::LaneType::UNAPPLIED:
-		// Red minus sign
-		//p->setPen(Qt::NoPen);
-		//p->setBrush(Qt::red);
-		//p->drawRect(m - r, h - 1, d, 2);
-		graphics.SetSmoothingMode(Gdiplus::SmoothingModeNone);
-		graphics.FillRectangle(&myBrush,m-r,h-1,d,2);
+	{
+		// minus sign
+		Gdiplus::Pen signPen(GetGdiColor(col), lineWidth);
+		signPen.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
+		graphics.DrawLine(&signPen, cx - nodeRadius, cy, cx + nodeRadius, cy);
 		break;
+	}
 	case Lanes::LaneType::APPLIED:
-		// Green plus sign
-		//p->setPen(Qt::NoPen);
-		//p->setBrush(DARK_GREEN);
-		//p->drawRect(m - r, h - 1, d, 2);
-		//p->drawRect(m - 1, h - r, 2, d);
-		graphics.SetSmoothingMode(Gdiplus::SmoothingModeNone);
-		graphics.FillRectangle(&myBrush,m-r,h-1,d,2);
-		graphics.FillRectangle(&myBrush,m-1,h-r,2,d);
+	{
+		// plus sign
+		Gdiplus::Pen signPen(GetGdiColor(col), lineWidth);
+		signPen.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
+		graphics.DrawLine(&signPen, cx - nodeRadius, cy, cx + nodeRadius, cy);
+		graphics.DrawLine(&signPen, cx, cy - nodeRadius, cx, cy + nodeRadius);
 		break;
+	}
 	case Lanes::LaneType::BOUNDARY:
-		//p->setBrush(back);
-		//p->drawEllipse(R_CENTER);
-		graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-		graphics.DrawEllipse(&myPen, R_CENTER);
+		fillCircle(bkBrush, nodeRadius + ringWidth);
+		strokeCircle(myPen, nodeRadius - lineWidth / 2);
 		break;
 	case Lanes::LaneType::BOUNDARY_C:
 	case Lanes::LaneType::BOUNDARY_R:
 	case Lanes::LaneType::BOUNDARY_L:
-		//p->setBrush(back);
-		//p->drawRect(R_CENTER);
-		graphics.SetSmoothingMode(Gdiplus::SmoothingModeNone);
+	{
+		fillCircle(bkBrush, nodeRadius + ringWidth);
+		Gdiplus::GraphicsPath path;
 		if (rolledUp)
-			graphics.DrawRectangle(&myPen1, R_CENTER);
+		{
+			roundedSquarePath(path, nodeRadius - thinWidth / 2);
+			graphics.DrawPath(&myPen1, &path);
+		}
 		else
-			graphics.FillRectangle(&myBrush, R_CENTER);
+		{
+			roundedSquarePath(path, nodeRadius);
+			graphics.FillPath(&myBrush, &path);
+		}
 		break;
+	}
 	default:
 		break;
 	}
 
-	::SelectObject(hdc,oldpen);
-	::SelectObject(hdc,oldbrush);
 	#undef P_CENTER
 	#undef P_CENTER_0
 	#undef P_CENTER_90
@@ -1009,7 +1104,16 @@ void CGitLogListBase::DrawGraph(HDC hdc,CRect &rect,INT_PTR index)
 	const int maxWidth = rect.Width();
 	const int lw = 3 * rect.Height() / 4; // laneWidth()
 
-	COLORREF activeColor = CTheme::Instance().GetThemeColor(m_Colors.GetColor((CColors::Colors)(CColors::BranchLine1 + (activeLane % Lanes::COLORS_NUM))), true);
+	COLORREF activeColor = GetGraphDisplayColor(m_Colors.GetColor((CColors::Colors)(CColors::BranchLine1 + (activeLane % Lanes::COLORS_NUM))));
+
+	// the actual background (selection/hot tracking/rebase action) is already painted, use it for the rings around the nodes
+	COLORREF bkColor = CLR_INVALID;
+	if (rect.Width() > 2 && rect.Height() > 0)
+		bkColor = ::GetPixel(hdc, rect.right - 2, rect.top + rect.Height() / 2);
+	if (bkColor == CLR_INVALID)
+		bkColor = GetListBackgroundColor();
+
+	const bool isHead = data->m_CommitHash == m_HeadHash && !m_bNoHightlightHead;
 
 	for (unsigned int i = 0; i < laneNum && x2 < maxWidth; ++i)
 	{
@@ -1020,8 +1124,8 @@ void CGitLogListBase::DrawGraph(HDC hdc,CRect &rect,INT_PTR index)
 		if (ln == Lanes::LaneType::EMPTY)
 			continue;
 
-		COLORREF color = i == activeLane ? activeColor : CTheme::Instance().GetThemeColor(m_Colors.GetColor((CColors::Colors)(CColors::BranchLine1 + (i % Lanes::COLORS_NUM))), true);
-		paintGraphLane(hdc, rect.Height(), ln, data->m_RolledUp, x1 + rect.left, x2 + rect.left, color,activeColor, rect.top);
+		COLORREF color = i == activeLane ? activeColor : GetGraphDisplayColor(m_Colors.GetColor((CColors::Colors)(CColors::BranchLine1 + (i % Lanes::COLORS_NUM))));
+		paintGraphLane(hdc, rect.Height(), ln, data->m_RolledUp, x1 + rect.left, x2 + rect.left, color, activeColor, rect.top, bkColor, isHead);
 	}
 
 #if 0
@@ -1201,9 +1305,9 @@ void CGitLogListBase::OnNMCustomdrawLoglist(NMHDR *pNMHDR, LRESULT *pResult)
 							if (!(m_ShowRefMask & LOGLIST_SHOWLOCALBRANCHES))
 								continue;
 							if (refLabel.name == m_CurrentBranch)
-								refLabel.color = CTheme::Instance().GetThemeColor(m_Colors.GetColor(CColors::CurrentBranch), true);
+								refLabel.color = GetGraphDisplayColor(m_Colors.GetColor(CColors::CurrentBranch));
 							else
-								refLabel.color = CTheme::Instance().GetThemeColor(m_Colors.GetColor(CColors::LocalBranch), true);
+								refLabel.color = GetGraphDisplayColor(m_Colors.GetColor(CColors::LocalBranch));
 
 							const auto& trackingEntry = GetTrackingBranch(refLabel.name);
 							CString pullRemote = trackingEntry.first;
@@ -1230,7 +1334,7 @@ void CGitLogListBase::OnNMCustomdrawLoglist(NMHDR *pNMHDR, LRESULT *pResult)
 										const bool sameName = pullBranch == refLabel.name;
 										refsToShow.push_back(refLabel);
 										CGit::GetShortName(defaultUpstream, refLabel.name, L"refs/remotes/");
-										refLabel.color = CTheme::Instance().GetThemeColor(m_Colors.GetColor(CColors::RemoteBranch), true);
+										refLabel.color = GetGraphDisplayColor(m_Colors.GetColor(CColors::RemoteBranch));
 										if (m_bSymbolizeRefNames)
 										{
 											if (!m_SingleRemote.IsEmpty() && m_SingleRemote == pullRemote)
@@ -1271,7 +1375,7 @@ void CGitLogListBase::OnNMCustomdrawLoglist(NMHDR *pNMHDR, LRESULT *pResult)
 							if (found)
 								continue;
 
-							refLabel.color = CTheme::Instance().GetThemeColor(m_Colors.GetColor(CColors::RemoteBranch), true);
+							refLabel.color = GetGraphDisplayColor(m_Colors.GetColor(CColors::RemoteBranch));
 							if (m_bSymbolizeRefNames)
 							{
 								if (!m_SingleRemote.IsEmpty() && CStringUtils::StartsWith(refLabel.name, m_SingleRemote + L"/"))
@@ -1287,13 +1391,13 @@ void CGitLogListBase::OnNMCustomdrawLoglist(NMHDR *pNMHDR, LRESULT *pResult)
 						case CGit::REF_TYPE::TAG:
 							if (!(m_ShowRefMask & LOGLIST_SHOWTAGS))
 								continue;
-							refLabel.color = CTheme::Instance().GetThemeColor(m_Colors.GetColor(CColors::Tag), true);
+							refLabel.color = GetGraphDisplayColor(m_Colors.GetColor(CColors::Tag));
 							break;
 
 						case CGit::REF_TYPE::STASH:
 							if (!(m_ShowRefMask & LOGLIST_SHOWSTASH))
 								continue;
-							refLabel.color = CTheme::Instance().GetThemeColor(m_Colors.GetColor(CColors::Stash), true);
+							refLabel.color = GetGraphDisplayColor(m_Colors.GetColor(CColors::Stash));
 							break;
 
 						case CGit::REF_TYPE::BISECT_GOOD:
@@ -1303,19 +1407,19 @@ void CGitLogListBase::OnNMCustomdrawLoglist(NMHDR *pNMHDR, LRESULT *pResult)
 						case CGit::REF_TYPE::BISECT_SKIP:
 							if (!(m_ShowRefMask & LOGLIST_SHOWBISECT))
 								continue;
-							refLabel.color = CTheme::Instance().GetThemeColor((refLabel.refType == CGit::REF_TYPE::BISECT_GOOD) ? m_Colors.GetColor(CColors::BisectGood) : ((refLabel.refType == CGit::REF_TYPE::BISECT_SKIP) ? m_Colors.GetColor(CColors::BisectSkip) : m_Colors.GetColor(CColors::BisectBad)), true);
+							refLabel.color = GetGraphDisplayColor((refLabel.refType == CGit::REF_TYPE::BISECT_GOOD) ? m_Colors.GetColor(CColors::BisectGood) : ((refLabel.refType == CGit::REF_TYPE::BISECT_SKIP) ? m_Colors.GetColor(CColors::BisectSkip) : m_Colors.GetColor(CColors::BisectBad)));
 							break;
 
 						case CGit::REF_TYPE::NOTES:
 							if (!(m_ShowRefMask & LOGLIST_SHOWOTHERREFS))
 								continue;
-							refLabel.color = CTheme::Instance().GetThemeColor(m_Colors.GetColor(CColors::NoteNode), true);
+							refLabel.color = GetGraphDisplayColor(m_Colors.GetColor(CColors::NoteNode));
 							break;
 
 						default:
 							if (!(m_ShowRefMask & LOGLIST_SHOWOTHERREFS))
 								continue;
-							refLabel.color = CTheme::Instance().GetThemeColor(m_Colors.GetColor(CColors::OtherRef), true);
+							refLabel.color = GetGraphDisplayColor(m_Colors.GetColor(CColors::OtherRef));
 							break;
 						}
 						refsToShow.push_back(refLabel);
@@ -1326,7 +1430,7 @@ void CGitLogListBase::OnNMCustomdrawLoglist(NMHDR *pNMHDR, LRESULT *pResult)
 							return;
 
 						REFLABEL refLabel;
-						refLabel.color = CTheme::Instance().GetThemeColor(RGB(246, 153, 253), true);
+						refLabel.color = GetGraphDisplayColor(RGB(0xEC, 0x48, 0x99));
 						refLabel.singleRemote = false;
 						refLabel.hasTracking = false;
 						refLabel.sameName = false;

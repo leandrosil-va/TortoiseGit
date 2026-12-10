@@ -245,6 +245,18 @@
     <ClCompile Include="AboutDlg.cpp">
       <Filter>Commands\About</Filter>
     </ClCompile>
+    <ClCompile Include="Commands\LearnGitCommand.cpp">
+      <Filter>Commands\About</Filter>
+    </ClCompile>
+    <ClCompile Include="LearnGitDlg.cpp">
+      <Filter>Commands\About</Filter>
+    </ClCompile>
+    <ClCompile Include="Commands\WorkspaceCommand.cpp">
+      <Filter>Commands\About</Filter>
+    </ClCompile>
+    <ClCompile Include="WorkspaceDlg.cpp">
+      <Filter>Commands\About</Filter>
+    </ClCompile>
     <ClCompile Include="Commands\BlameCommand.cpp">
       <Filter>Commands\Blame</Filter>
     </ClCompile>
@@ -1118,6 +1130,18 @@
       <Filter>Commands\About</Filter>
     </ClInclude>
     <ClInclude Include="AboutDlg.h">
+      <Filter>Commands\About</Filter>
+    </ClInclude>
+    <ClInclude Include="Commands\LearnGitCommand.h">
+      <Filter>Commands\About</Filter>
+    </ClInclude>
+    <ClInclude Include="LearnGitDlg.h">
+      <Filter>Commands\About</Filter>
+    </ClInclude>
+    <ClInclude Include="Commands\WorkspaceCommand.h">
+      <Filter>Commands\About</Filter>
+    </ClInclude>
+    <ClInclude Include="WorkspaceDlg.h">
       <Filter>Commands\About</Filter>
     </ClInclude>
     <ClInclude Include="Commands\BlameCommand.h">

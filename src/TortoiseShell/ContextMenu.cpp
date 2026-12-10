@@ -1323,6 +1323,12 @@ void CShellExt::InvokeCommand(TGitShellCommand cmd, const std::wstring& appDir, 
 	case TGitShellCommand::Help:
 		gitCmd += L"help";
 		break;
+	case TGitShellCommand::LearnGit:
+		AddPathCommand(gitCmd, L"learngit", true, paths, folder);
+		break;
+	case TGitShellCommand::Workspace:
+		AddPathCommand(gitCmd, L"workspace", true, paths, folder);
+		break;
 	case TGitShellCommand::Rename:
 		AddPathCommand(gitCmd, L"rename", true, paths, folder);
 		if (itemStates & ITEMIS_SUBMODULE)

@@ -47,6 +47,7 @@
 #include "VersioncheckParser.h"
 #include "TempFile.h"
 #include "Hash.h"
+#include "LearnGitDlg.h"
 
 #define STRUCT_IOVEC_DEFINED
 
@@ -116,6 +117,17 @@ BOOL CTortoiseProcApp::InitInstance()
 
 	Gdiplus::GdiplusStartupInput gdiplusStartupInput;
 	Gdiplus::GdiplusStartup(&m_gdiplusToken, &gdiplusStartupInput, nullptr);
+
+	// Shift+F1 in any dialog opens the "Learn Git" guide on the matching topic
+	g_pfnLearnAboutDialog = [](HWND /*hWnd*/, UINT nIDTemplate) {
+		CString cmd = L"/command:learngit";
+		const CString topic = CLearnGitDlg::TopicForDialog(nIDTemplate);
+		if (!topic.IsEmpty())
+			cmd += L" /topic:" + topic;
+		if (!g_Git.m_CurrentDir.IsEmpty())
+			cmd += L" /path:\"" + g_Git.m_CurrentDir + L'"';
+		CCommonAppUtils::RunTortoiseGitProc(cmd);
+	};
 
 	if (HINSTANCE hInst = m_langDll.Init(L"TortoiseProc"); hInst)
 		AfxSetResourceHandle(hInst);

@@ -744,15 +744,17 @@ void CMainWindow::SetTheme(bool bDark)
 	}
 	else
 	{
-		SendEditor(SCI_STYLESETFORE, STYLE_DEFAULT, ::GetSysColor(COLOR_WINDOWTEXT));
+		// in high contrast mode, the system colors are used
+		const COLORREF textColor = CTheme::Instance().IsHighContrastMode() ? ::GetSysColor(COLOR_WINDOWTEXT) : UDIFF_COLORTEXT;
+		SendEditor(SCI_STYLESETFORE, STYLE_DEFAULT, textColor);
 		SendEditor(SCI_STYLESETBACK, STYLE_DEFAULT, ::GetSysColor(COLOR_WINDOW));
 		SendEditor(SCI_SETSELFORE, TRUE, ::GetSysColor(COLOR_HIGHLIGHTTEXT));
 		SendEditor(SCI_SETSELBACK, TRUE, ::GetSysColor(COLOR_HIGHLIGHT));
-		SendEditor(SCI_SETCARETFORE, ::GetSysColor(COLOR_WINDOWTEXT));
+		SendEditor(SCI_SETCARETFORE, textColor);
 		SendEditor(SCI_SETWHITESPACEFORE, true, ::GetSysColor(COLOR_3DSHADOW));
-		SetAStyle(STYLE_DEFAULT, ::GetSysColor(COLOR_WINDOWTEXT), ::GetSysColor(COLOR_WINDOW),
+		SetAStyle(STYLE_DEFAULT, textColor, ::GetSysColor(COLOR_WINDOW),
 				  CRegStdDWORD(L"Software\\TortoiseGit\\UDiffFontSize", 10), fontName.c_str());
-		SetAStyle(SCE_DIFF_DEFAULT, ::GetSysColor(COLOR_WINDOWTEXT), ::GetSysColor(COLOR_WINDOW),
+		SetAStyle(SCE_DIFF_DEFAULT, textColor, ::GetSysColor(COLOR_WINDOW),
 				  CRegStdDWORD(L"Software\\TortoiseGit\\UDiffFontSize", 10), fontName.c_str());
 		SetAStyle(SCE_DIFF_COMMAND,
 				  CRegStdDWORD(L"Software\\TortoiseGit\\UDiffForeCommandColor", UDIFF_COLORFORECOMMAND),
@@ -781,19 +783,36 @@ void CMainWindow::SetTheme(bool bDark)
 
 		SendEditor(SCI_SETFOLDMARGINCOLOUR, true, RGB(240, 240, 240));
 		SendEditor(SCI_SETFOLDMARGINHICOLOUR, true, RGB(255, 255, 255));
-		SendEditor(SCI_STYLESETFORE, STYLE_LINENUMBER, RGB(109, 109, 109));
-		SendEditor(SCI_STYLESETBACK, STYLE_LINENUMBER, RGB(230, 230, 230));
+		if (CTheme::Instance().IsHighContrastMode())
+		{
+			SendEditor(SCI_STYLESETFORE, STYLE_LINENUMBER, RGB(109, 109, 109));
+			SendEditor(SCI_STYLESETBACK, STYLE_LINENUMBER, RGB(230, 230, 230));
+		}
+		else
+		{
+			// modern look: line numbers are muted and the margin blends with the text area
+			SendEditor(SCI_STYLESETFORE, STYLE_LINENUMBER, UDIFF_COLORLINENUMBER);
+			SendEditor(SCI_STYLESETBACK, STYLE_LINENUMBER, ::GetSysColor(COLOR_WINDOW));
+		}
 	}
+	// file headers are bold, and the colored lines span the whole width of the view
+	for (int style : { SCE_DIFF_COMMAND, SCE_DIFF_HEADER })
+		SendEditor(SCI_STYLESETBOLD, style, TRUE);
+	for (int style : { SCE_DIFF_COMMAND, SCE_DIFF_HEADER, SCE_DIFF_POSITION,
+					   SCE_DIFF_ADDED, SCE_DIFF_PATCH_ADD, SCE_DIFF_PATCH_DELETE,
+					   SCE_DIFF_DELETED, SCE_DIFF_REMOVED_PATCH_ADD, SCE_DIFF_REMOVED_PATCH_DELETE })
+		SendEditor(SCI_STYLESETEOLFILLED, style, TRUE);
 	SendEditor(SCI_STYLESETFORE, STYLE_BRACELIGHT, RGB(0, 150, 0));
 	SendEditor(SCI_STYLESETBOLD, STYLE_BRACELIGHT, 1);
 	SendEditor(SCI_STYLESETFORE, STYLE_BRACEBAD, RGB(255, 0, 0));
 	SendEditor(SCI_STYLESETBOLD, STYLE_BRACEBAD, 1);
 	DarkModeHelper::Instance().RefreshTitleBarThemeColor(*this, bDark);
+	CTheme::ApplyModernFrame(*this, bDark);
 	if (bDark || CTheme::Instance().IsHighContrastModeDark())
 	{
 		SendEditor(SCI_SETFOLDMARGINCOLOUR, true, UDiffTextColorDark);
 		SendEditor(SCI_SETFOLDMARGINHICOLOUR, true, CTheme::darkBkColor);
-		SendEditor(SCI_STYLESETFORE, STYLE_LINENUMBER, RGB(140, 140, 140));
+		SendEditor(SCI_STYLESETFORE, STYLE_LINENUMBER, CTheme::Instance().IsHighContrastMode() ? RGB(140, 140, 140) : UDiffLineNumberColorDark);
 		SendEditor(SCI_STYLESETBACK, STYLE_LINENUMBER, UDiffBackColorDark);
 	}
 

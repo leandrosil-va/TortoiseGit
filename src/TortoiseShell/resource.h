@@ -269,11 +269,16 @@
 #define IDC_STATIC_LASTMODIFIED         11030
 #define IDC_SYMLINK                     11031
 
+#define IDS_MENULEARNGIT                5188
+#define IDS_MENUDESCLEARNGIT            5189
+#define IDS_MENUWORKSPACE               5193
+#define IDS_MENUDESCWORKSPACE           5194
+
 // Next default values for new objects
 // 
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        5188
+#define _APS_NEXT_RESOURCE_VALUE        5195
 #define _APS_NEXT_COMMAND_VALUE         40001
 #define _APS_NEXT_CONTROL_VALUE         11032
 #define _APS_NEXT_SYMED_VALUE           5101

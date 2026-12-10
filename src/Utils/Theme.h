@@ -45,9 +45,11 @@ public:
 
 	// cf. src/TortoiseUDiff/UDiffColors.h, src/SshAskPass/SshAskPass.cpp and src/TortoiseGitBlame/BlameIndexColors.h
 	static const COLORREF darkBkColor = 0x202020;
-	static const COLORREF darkBkHotColor = 0x404040;
+	static const COLORREF darkBkHotColor = 0x2D2D2D;
 	static const COLORREF darkTextColor = 0xDDDDDD;
 	static const COLORREF darkDisabledTextColor = 0x808080;
+	/// subtle border color used for frames/group boxes in dark mode (#3A3A3A)
+	static const COLORREF darkBorderColor = 0x3A3A3A;
 
 	/// call this on every WM_SYSCOLORCHANGED message
 	void OnSysColorChanged();
@@ -77,6 +79,16 @@ public:
 	/// subclassing is removed to ensure the behavior is
 	/// identical to the original.
 	bool SetThemeForDialog(HWND hWnd, bool bDark);
+
+	/// applies a modern (Windows 11 style) frame to a top-level window:
+	/// rounded corners, a caption that blends with the window background,
+	/// matching caption text color and a 1px accent colored border.
+	/// On Windows 10 the DWM attributes are not available and this is a no-op.
+	/// In high contrast mode, the system defaults are restored.
+	static void ApplyModernFrame(HWND hWnd, bool bDark);
+	/// returns the system accent color, adjusted for readability on a light
+	/// or dark background. Falls back to the default Windows blue.
+	static COLORREF GetAccentColor(bool bDark);
 
 	static void RGBToHSB(COLORREF rgb, BYTE& hue, BYTE& saturation, BYTE& brightness);
 	static void RGBtoHSL(COLORREF color, float& h, float& s, float& l);

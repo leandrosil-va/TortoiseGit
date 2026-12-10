@@ -27,11 +27,44 @@
 #include <Uxtheme.h>
 #include <vssym32.h>
 #include <richedit.h>
+#include <dwmapi.h>
 #pragma warning(push)
 #pragma warning(disable : 4458) // declaration of 'xxx' hides class member
 #include <gdiplus.h>
 #pragma warning(pop)
 #include "SmartHandle.h"
+
+#pragma comment(lib, "dwmapi.lib")
+
+// DWM window attributes introduced with Windows 11 (or late Windows 10 builds).
+// Older SDK headers might not declare them, so we use our own constants.
+// On systems which do not support an attribute, DwmSetWindowAttribute simply
+// fails and the failure is ignored.
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
+#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#endif
+#ifndef DWMWA_BORDER_COLOR
+#define DWMWA_BORDER_COLOR 34
+#endif
+#ifndef DWMWA_CAPTION_COLOR
+#define DWMWA_CAPTION_COLOR 35
+#endif
+#ifndef DWMWA_TEXT_COLOR
+#define DWMWA_TEXT_COLOR 36
+#endif
+#ifndef DWMWA_SYSTEMBACKDROP_TYPE
+#define DWMWA_SYSTEMBACKDROP_TYPE 38
+#endif
+#ifndef DWMWA_COLOR_DEFAULT
+#define DWMWA_COLOR_DEFAULT 0xFFFFFFFF
+#endif
+constexpr DWORD ThemeDwmCornerDefault = 0; // DWMWCP_DEFAULT
+constexpr DWORD ThemeDwmCornerRound = 2; // DWMWCP_ROUND
+constexpr COLORREF ThemeAccentFallbackLight = RGB(0x00, 0x67, 0xC0);
+constexpr COLORREF ThemeAccentFallbackDark = RGB(0x4C, 0xC2, 0xFF);
 
 #define WM_MENUBAR_DRAWMENU 0x0091 // lParam is MENUBAR_MENU
 #define WM_MENUBAR_DRAWMENUITEM 0x0092 // lParam is MENUBAR_DRAWMENUITEM
@@ -93,7 +126,6 @@ static void DrawRect(LPRECT prc, HDC hdcPaint, Gdiplus::DashStyle dashStyle, Gdi
 static void DrawFocusRect(LPRECT prcFocus, HDC hdcPaint);
 static void PaintControl(HWND hWnd, HDC hdc, RECT* prc, bool bDrawBorder);
 static BOOL DetermineGlowSize(int* piSize, LPCWSTR pszClassIdList = nullptr);
-static BOOL GetEditBorderColor(HWND hWnd, COLORREF* pClr);
 
 HBRUSH CTheme::s_backBrush = nullptr;
 HBRUSH CTheme::s_backHotBrush = nullptr;
@@ -203,9 +235,79 @@ bool CTheme::SetThemeForDialog(HWND hWnd, bool bDark)
 	EnumChildWindows(hWnd, AdjustThemeForChildrenProc, bDark ? TRUE : FALSE);
 	EnumThreadWindows(GetCurrentThreadId(), AdjustThemeForChildrenProc, bDark ? TRUE : FALSE);
 	DarkModeHelper::Instance().RefreshTitleBarThemeColor(hWnd, bDark);
+	if ((GetWindowLongPtr(hWnd, GWL_STYLE) & WS_CHILD) == 0)
+		ApplyModernFrame(hWnd, bDark);
 	::RedrawWindow(hWnd, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE | RDW_ERASE | RDW_INTERNALPAINT | RDW_ALLCHILDREN | RDW_UPDATENOW);
 	DarkModeHelper::Instance().RefreshTitleBarThemeColor(hWnd, bDark);
 	return true;
+}
+
+COLORREF CTheme::GetAccentColor(bool bDark)
+{
+	COLORREF accent = bDark ? ThemeAccentFallbackDark : ThemeAccentFallbackLight;
+	DWORD colorization = 0;
+	BOOL opaqueBlend = FALSE;
+	if (FAILED(DwmGetColorizationColor(&colorization, &opaqueBlend)))
+		return accent;
+
+	// colorization is 0xAARRGGBB, COLORREF is 0x00BBGGRR
+	const COLORREF sysAccent = RGB((colorization >> 16) & 0xFF, (colorization >> 8) & 0xFF, colorization & 0xFF);
+	float h, s, l;
+	RGBtoHSL(sysAccent, h, s, l);
+	if (s < 10.0f)
+		return accent; // (almost) gray colorization: no real accent color set, use the default blue
+
+	// make sure the accent color has enough contrast to the background:
+	// Windows 11 uses lighter accent shades in dark mode and darker ones in light mode
+	if (bDark)
+	{
+		if (l < 62.0f)
+			l = 62.0f;
+	}
+	else
+	{
+		if (l > 45.0f)
+			l = 45.0f;
+	}
+	return HSLtoRGB(h, s, l);
+}
+
+void CTheme::ApplyModernFrame(HWND hWnd, bool bDark)
+{
+	if (!hWnd || !::IsWindow(hWnd))
+		return;
+	if ((GetWindowLongPtr(hWnd, GWL_STYLE) & WS_CHILD) != 0)
+		return; // only top-level windows have a frame
+
+	// all calls below fail gracefully on systems which do not support the attributes (e.g. Windows 10),
+	// therefore the returned HRESULTs are deliberately ignored
+	if (CTheme::Instance().IsHighContrastMode())
+	{
+		// leave the frame to the system in high contrast mode
+		DWORD corner = ThemeDwmCornerDefault;
+		DwmSetWindowAttribute(hWnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
+		COLORREF clrDefault = DWMWA_COLOR_DEFAULT;
+		DwmSetWindowAttribute(hWnd, DWMWA_BORDER_COLOR, &clrDefault, sizeof(clrDefault));
+		DwmSetWindowAttribute(hWnd, DWMWA_CAPTION_COLOR, &clrDefault, sizeof(clrDefault));
+		DwmSetWindowAttribute(hWnd, DWMWA_TEXT_COLOR, &clrDefault, sizeof(clrDefault));
+		return;
+	}
+
+	BOOL useDarkMode = bDark ? TRUE : FALSE;
+	DwmSetWindowAttribute(hWnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &useDarkMode, sizeof(useDarkMode));
+
+	DWORD corner = ThemeDwmCornerRound;
+	DwmSetWindowAttribute(hWnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
+
+	// let the title bar blend seamlessly into the window body
+	COLORREF captionColor = bDark ? darkBkColor : ::GetSysColor(COLOR_3DFACE);
+	DwmSetWindowAttribute(hWnd, DWMWA_CAPTION_COLOR, &captionColor, sizeof(captionColor));
+
+	COLORREF captionTextColor = bDark ? darkTextColor : ::GetSysColor(COLOR_BTNTEXT);
+	DwmSetWindowAttribute(hWnd, DWMWA_TEXT_COLOR, &captionTextColor, sizeof(captionTextColor));
+
+	COLORREF borderColor = GetAccentColor(bDark);
+	DwmSetWindowAttribute(hWnd, DWMWA_BORDER_COLOR, &borderColor, sizeof(borderColor));
 }
 
 BOOL CTheme::AdjustThemeForChildrenProc(HWND hwnd, LPARAM lParam)
@@ -305,7 +407,7 @@ BOOL CTheme::AdjustThemeForChildrenProc(HWND hwnd, LPARAM lParam)
 		{
 			SetWindowTheme(hwnd, L"", L"");
 			SendMessage(hwnd, PBM_SETBKCOLOR, 0, static_cast<LPARAM>(darkBkColor));
-			SendMessage(hwnd, PBM_SETBARCOLOR, 0, static_cast<LPARAM>(RGB(50, 50, 180)));
+			SendMessage(hwnd, PBM_SETBARCOLOR, 0, static_cast<LPARAM>(GetAccentColor(true)));
 		}
 		else if (wcscmp(szWndClassName, REBARCLASSNAME) == 0)
 			SetWindowTheme(hwnd, L"DarkModeNavBar", nullptr);
@@ -681,16 +783,14 @@ LRESULT CTheme::ButtonSubclassProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM l
 
 							DetermineGlowSize(&DttOpts.iGlowSize);
 
-							COLORREF cr = darkBkColor;
-							GetEditBorderColor(hWnd, &cr);
-							cr |= 0xff000000;
-
-							auto myPen = std::make_unique<Gdiplus::Pen>(Gdiplus::Color(cr));
+							// subtle, soft border for the (rounded) group box
+							auto myPen = std::make_unique<Gdiplus::Pen>(Gdiplus::Color(0xFF, GetRValue(darkBorderColor), GetGValue(darkBorderColor), GetBValue(darkBorderColor)));
 							auto myGraphics = std::make_unique<Gdiplus::Graphics>(hdcPaint);
+							myGraphics->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
 							int iY = RECTHEIGHT(rcDraw) / 2;
 							auto rr = Gdiplus::Rect(rcClient.left, rcClient.top + iY, RECTWIDTH(rcClient), RECTHEIGHT(rcClient) - iY - 1);
 							Gdiplus::GraphicsPath path;
-							GetRoundRectPath(&path, rr, 5);
+							GetRoundRectPath(&path, rr, CDPIAware::Instance().ScaleX(hWnd, 8));
 							myGraphics->DrawPath(myPen.get(), &path);
 							myGraphics.reset();
 							myPen.reset();
@@ -1456,18 +1556,5 @@ BOOL DetermineGlowSize(int* piSize, LPCWSTR pszClassIdList /*= nullptr*/)
 	}
 
 	SetLastError(ERROR_FILE_NOT_FOUND);
-	return FALSE;
-}
-
-BOOL GetEditBorderColor(HWND hWnd, COLORREF* pClr)
-{
-	ASSERT(pClr);
-
-	if (CAutoThemeData hTheme = OpenThemeData(hWnd, L"Edit"))
-	{
-		::GetThemeColor(hTheme, EP_BACKGROUNDWITHBORDER, EBWBS_NORMAL, TMT_BORDERCOLOR, pClr);
-		return TRUE;
-	}
-
 	return FALSE;
 }

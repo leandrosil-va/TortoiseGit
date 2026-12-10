@@ -79,6 +79,8 @@
 #include "RegisterWin11ContextMenu.h"
 #include "FirstStartWizardCommand.h"
 #include "InaccessibleCommand.h"
+#include "LearnGitCommand.h"
+#include "WorkspaceCommand.h"
 #if 0
 #include "CrashCommand.h"
 #include "RebuildIconCacheCommand.h"
@@ -164,6 +166,8 @@ enum TGitCommand
 	cmdRegisterWin11ContextMenu,
 	cmdInaccessible,
 	cmdFirstStartWizard,
+	cmdLearnGit,
+	cmdWorkspace,
 };
 
 static constexpr struct CommandInfo
@@ -246,6 +250,8 @@ static constexpr struct CommandInfo
 	{	cmdRegisterWin11ContextMenu,	L"registerwin11contextmenu"	},
 	{	cmdInaccessible,	L"inaccessible"		},
 	{	cmdFirstStartWizard,L"firststart"		},
+	{	cmdLearnGit,		L"learngit"			},
+	{	cmdWorkspace,		L"workspace"		},
 };
 
 constexpr bool AllCommandNamesAreUnique()
@@ -276,7 +282,8 @@ Command* CommandServer::CreateRawCommand(const CString& sCmd)
 	static_assert(AllCommandNamesAreUnique());
 	static_assert(CommandNameAndIDsMatch());
 	// Look up the command
-	TGitCommand command = cmdAbout;		// Something harmless as a default
+	// without any command the Workspace (the modern home window) is shown
+	TGitCommand command = sCmd.IsEmpty() ? cmdWorkspace : cmdAbout;		// Something harmless as a default
 	for (int nCommand = 0; nCommand < _countof(commandInfo); ++nCommand)
 	{
 		if (sCmd.Compare(commandInfo[nCommand].pCommandName) == 0)
@@ -430,6 +437,10 @@ Command* CommandServer::CreateRawCommand(const CString& sCmd)
 		return new RTFMCommand;
 	case cmdFirstStartWizard:
 		return new FirstStartWizardCommand;
+	case cmdLearnGit:
+		return new LearnGitCommand;
+	case cmdWorkspace:
+		return new WorkspaceCommand;
 #if 0
 	case cmdCrash:
 		return new CrashCommand;

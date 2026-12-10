@@ -1378,6 +1378,7 @@ void CMainFrame::SetTheme(bool bDark)
 		DarkModeHelper::Instance().FlushMenuThemes();
 		DarkModeHelper::Instance().RefreshImmersiveColorPolicyState();
 	}
+	CTheme::ApplyModernFrame(GetSafeHwnd(), bDark);
 	::RedrawWindow(GetSafeHwnd(), nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE | RDW_ERASE | RDW_INTERNALPAINT | RDW_ALLCHILDREN | RDW_UPDATENOW);
 }
 

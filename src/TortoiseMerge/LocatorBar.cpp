@@ -27,6 +27,52 @@
 #include "DiffColors.h"
 #include "AppUtils.h"
 #include "Theme.h"
+#include "DPIAware.h"
+
+namespace
+{
+// The line background colors of the diff palette are very light (or very dark),
+// which would make the markers in the small locator bar hard to see.
+// Use a more saturated variant of the same hue for the markers instead.
+COLORREF GetLocatorMarkerColor(COLORREF color)
+{
+	const int r = GetRValue(color);
+	const int g = GetGValue(color);
+	const int b = GetBValue(color);
+	const int chroma = max(max(r, g), b) - min(min(r, g), b);
+	if (chroma < 16)
+		return color; // grayish colors (e.g. the filler for empty lines) stay subtle
+
+	const bool bDark = CTheme::Instance().IsDarkTheme() || CTheme::Instance().IsHighContrastModeDark();
+	float h, s, l;
+	CTheme::RGBtoHSL(color, h, s, l);
+	s = std::clamp(s, 55.0f, 65.0f);
+	l = bDark ? 50.0f : 44.0f;
+	return CTheme::HSLtoRGB(h, s, l);
+}
+
+void FillLocatorMarker(CDC& dc, int x, int y, int cx, int cy, COLORREF color, int radius)
+{
+	if (cx <= 0 || cy <= 0)
+		return;
+	if ((radius <= 0) || (cx < 2 * radius) || (cy < 2 * radius))
+	{
+		// too small for rounded corners
+		dc.FillSolidRect(x, y, cx, cy, color);
+		return;
+	}
+	HDC hDC = dc.GetSafeHdc();
+	HGDIOBJ hOldBrush = ::SelectObject(hDC, ::GetStockObject(DC_BRUSH));
+	HGDIOBJ hOldPen = ::SelectObject(hDC, ::GetStockObject(DC_PEN));
+	COLORREF oldBrushColor = ::SetDCBrushColor(hDC, color);
+	COLORREF oldPenColor = ::SetDCPenColor(hDC, color);
+	::RoundRect(hDC, x, y, x + cx, y + cy, 2 * radius, 2 * radius);
+	::SetDCPenColor(hDC, oldPenColor);
+	::SetDCBrushColor(hDC, oldBrushColor);
+	::SelectObject(hDC, hOldPen);
+	::SelectObject(hDC, hOldBrush);
+}
+} // namespace
 
 
 IMPLEMENT_DYNAMIC(CLocatorBar, CPaneDialog)
@@ -154,14 +200,20 @@ void CLocatorBar::OnPaint()
 	}
 	CBitmap *pOldBitmap = cacheDC.SelectObject(m_pCacheBitmap);
 
+	const bool bModern = !CTheme::Instance().IsHighContrastMode();
+	const bool bDarkColors = CTheme::Instance().IsDarkTheme() || CTheme::Instance().IsHighContrastModeDark();
 	COLORREF color, color2;
-	CDiffColors::GetInstance().GetColors(DiffState::Unknown, CTheme::Instance().IsDarkTheme() || CTheme::Instance().IsHighContrastModeDark(), color, color2);
+	CDiffColors::GetInstance().GetColors(DiffState::Unknown, bDarkColors, color, color2);
 	cacheDC.FillSolidRect(rect, color);
 
 	if (m_nLines)
 	{
+		// the area currently visible in the views
+		COLORREF viewportColor = CTheme::Instance().GetThemeColor(RGB(180, 180, 255), true);
+		if (bModern)
+			viewportColor = bDarkColors ? RGB(0x33, 0x33, 0x33) : RGB(0xE6, 0xEA, 0xEF);
 		cacheDC.FillSolidRect(rect.left, height*nTopLine/m_nLines,
-			width, (height * nBottomLine / m_nLines) - (height * nTopLine / m_nLines), CTheme::Instance().GetThemeColor(RGB(180, 180, 255), true));
+			width, (height * nBottomLine / m_nLines) - (height * nTopLine / m_nLines), viewportColor);
 
 		if (m_pMainFrm)
 		{
@@ -171,12 +223,19 @@ void CLocatorBar::OnPaint()
 		}
 	}
 	auto vertLineClr = CTheme::Instance().GetThemeColor(RGB(0, 0, 0), true);
+	auto viewportLineClr = vertLineClr;
+	if (bModern)
+	{
+		// subtle separators, accent colored viewport indicator
+		vertLineClr = bDarkColors ? DIFF_BORDER_DARK_COLOR : DIFF_BORDER_COLOR;
+		viewportLineClr = CTheme::GetAccentColor(bDarkColors);
+	}
 	if (m_nLines == 0)
 		m_nLines = 1;
 	cacheDC.FillSolidRect(rect.left, height*nTopLine/m_nLines,
-		width, 2, vertLineClr);
+		width, 2, viewportLineClr);
 	cacheDC.FillSolidRect(rect.left, height*nBottomLine/m_nLines,
-		width, 2, vertLineClr);
+		width, 2, viewportLineClr);
 	//draw two vertical lines, so there are three rows visible indicating the three panes
 	cacheDC.FillSolidRect(rect.left + (width / 3), rect.top, 1, height, vertLineClr);
 	cacheDC.FillSolidRect(rect.left + (width * 2 / 3), rect.top, 1, height, vertLineClr);
@@ -289,6 +348,10 @@ void CLocatorBar::PaintView(CDC& cacheDC, CBaseView* view, CDWordArray& indents,
 	const long height = rect.Height();
 	const long width = rect.Width();
 	const long barwidth = (width/3);
+	const bool bModern = !CTheme::Instance().IsHighContrastMode();
+	// in the modern look, the markers are slightly inset and rounded
+	const int inset = (bModern && barwidth > 4) ? 1 : 0;
+	const int radius = bModern ? CDPIAware::Instance().ScaleX(GetSafeHwnd(), 3) : 0;
 	long linecount = 0;
 	for (long i=0; i<indents.GetCount(); i++)
 	{
@@ -298,8 +361,16 @@ void CLocatorBar::PaintView(CDC& cacheDC, CBaseView* view, CDWordArray& indents,
 		CDiffColors::GetInstance().GetColors(static_cast<DiffState>(state), CTheme::Instance().IsDarkTheme() || CTheme::Instance().IsHighContrastModeDark(), color, color2);
 		if (static_cast<DiffState>(state) != DiffState::Normal)
 		{
-			cacheDC.FillSolidRect(rect.left + (width*stripeIndex/3), height*linecount/m_nLines,
-						barwidth, max(static_cast<int>(height * identcount / m_nLines), 1), static_cast<int>(color));
+			if (bModern)
+			{
+				FillLocatorMarker(cacheDC, rect.left + (width * stripeIndex / 3) + inset, height * linecount / m_nLines,
+								  barwidth - 2 * inset, max(static_cast<int>(height * identcount / m_nLines), 1), GetLocatorMarkerColor(color), radius);
+			}
+			else
+			{
+				cacheDC.FillSolidRect(rect.left + (width*stripeIndex/3), height*linecount/m_nLines,
+							barwidth, max(static_cast<int>(height * identcount / m_nLines), 1), static_cast<int>(color));
+			}
 		}
 		linecount += identcount;
 	}
@@ -341,6 +412,8 @@ void CLocatorBar::DrawFishEye(CDC& cacheDC, const CRect& rect )
 	const int fishstart = m_MousePos.y - height/20;
 	const int fishheight = height/10;
 	auto clr = CTheme::Instance().GetThemeColor(RGB(0, 0, 100), true);
+	if (!CTheme::Instance().IsHighContrastMode())
+		clr = CTheme::GetAccentColor(CTheme::Instance().IsDarkTheme());
 	cacheDC.FillSolidRect(rect.left, fishstart - 1, width, 1, clr);
 	cacheDC.FillSolidRect(rect.left, fishstart + fishheight + 1, width, 1, clr);
 	VERIFY(cacheDC.StretchBlt(rect.left, fishstart, width, fishheight,

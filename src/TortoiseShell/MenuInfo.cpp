@@ -77,6 +77,9 @@ constinit const MenuInfo menuInfo[] =
 
 	{ TGitShellCommand::Log,							TGitContextMenuEntries::Log,				IDI_LOG,				IDS_MENULOG,				IDS_MENUDESCLOG,
 		{ITEMIS_INGIT|ITEMIS_ONLYONE, ITEMIS_ADDED}, {ITEMIS_FOLDER|ITEMIS_FOLDERINGIT|ITEMIS_ONLYONE, ITEMIS_ADDED}, {ITEMIS_FOLDERINGIT|ITEMIS_ONLYONE, ITEMIS_ADDED}, {ITEMIS_BAREREPO, 0} },
+	// shares the "Log" setting, therefore it must directly follow the Log entry
+	{ TGitShellCommand::Workspace,					TGitContextMenuEntries::Log,				IDI_LOG,				IDS_MENUWORKSPACE,			IDS_MENUDESCWORKSPACE,
+		{ITEMIS_FOLDER|ITEMIS_FOLDERINGIT|ITEMIS_ONLYONE, 0}, {ITEMIS_FOLDERINGIT|ITEMIS_ONLYONE, 0}, {ITEMIS_BAREREPO, 0}, {0, 0} },
 
 	{ TGitShellCommand::LogSubmoduleFolder,			TGitContextMenuEntries::LogSubmodule,		IDI_LOG,				IDS_MENULOGSUBMODULE,		IDS_MENUDESCLOG,
 		{ITEMIS_FOLDERINGIT|ITEMIS_ONLYONE|ITEMIS_WCROOT|ITEMIS_SUBMODULE, 0}, {0, 0}, {0, 0}, {0, 0} },
@@ -239,6 +242,9 @@ constinit const MenuInfo menuInfo[] =
 	{ TGitShellCommand::Settings,					TGitContextMenuEntries::Settings,			IDI_SETTINGS,			IDS_MENUSETTINGS,			IDS_MENUDESCSETTINGS,
 		{ITEMIS_FOLDER, 0}, {0, ITEMIS_FOLDER}, {0, 0}, {0, 0} },
 	{ TGitShellCommand::Help,						TGitContextMenuEntries::Help,				IDI_HELP,				IDS_MENUHELP,				IDS_MENUDESCHELP,
+		{ITEMIS_FOLDER, 0}, {0, ITEMIS_FOLDER}, {0, 0}, {0, 0} },
+	// shares the "Help" setting, therefore it must directly follow the Help entry
+	{ TGitShellCommand::LearnGit,					TGitContextMenuEntries::Help,				IDI_HELP,				IDS_MENULEARNGIT,			IDS_MENUDESCLEARNGIT,
 		{ITEMIS_FOLDER, 0}, {0, ITEMIS_FOLDER}, {0, 0}, {0, 0} },
 	{ TGitShellCommand::About,						TGitContextMenuEntries::About,				IDI_ABOUT,				IDS_MENUABOUT,				IDS_MENUDESCABOUT,
 		{ITEMIS_FOLDER, 0}, {0, ITEMIS_FOLDER}, {0, 0}, {0, 0} },

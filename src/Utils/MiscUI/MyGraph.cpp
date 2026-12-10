@@ -4,11 +4,13 @@
 #include "MyGraph.h"
 #include "BufferDC.h"
 #include "Theme.h"
+#include "DPIAware.h"
 
 #include <cmath>
 #define _USE_MATH_DEFINES
 #include <math.h>   // for M_PI
 #include <memory>
+#include <vector>
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -676,6 +678,89 @@ void MyGraph::SetGraphTitle(const CString& sTitle)
 	m_sTitle = sTitle;
 }
 
+/////////////////////////////////////////////////////////////////////////////
+// Modern look helpers.
+
+// Shared series palette: vibrant and readable on light and dark backgrounds.
+static const COLORREF s_seriesPalette[] = {
+	RGB(0x3B, 0x82, 0xF6), // blue
+	RGB(0x10, 0xB9, 0x81), // emerald
+	RGB(0xF5, 0x9E, 0x0B), // amber
+	RGB(0xEF, 0x44, 0x44), // red
+	RGB(0x8B, 0x5C, 0xF6), // violet
+	RGB(0xEC, 0x48, 0x99), // pink
+	RGB(0x14, 0xB8, 0xA6), // teal
+	RGB(0xF9, 0x73, 0x16), // orange
+};
+
+static const wchar_t s_graphFontFace[] = L"Segoe UI";
+
+static bool IsGraphHighContrast()
+{
+	return CTheme::Instance().IsHighContrastMode();
+}
+
+static COLORREF GetGraphBkColor()
+{
+	return CTheme::Instance().IsDarkTheme() ? CTheme::darkBkColor : GetSysColor(COLOR_WINDOW);
+}
+
+static COLORREF GetGraphTextColor()
+{
+	if (IsGraphHighContrast())
+		return GetSysColor(COLOR_WINDOWTEXT);
+	return CTheme::Instance().IsDarkTheme() ? CTheme::darkTextColor : RGB(0x1F, 0x29, 0x37);
+}
+
+static COLORREF GetGraphMutedColor()
+{
+	if (IsGraphHighContrast())
+		return GetSysColor(COLOR_WINDOWTEXT);
+	return CTheme::Instance().IsDarkTheme() ? RGB(0x9C, 0xA3, 0xAF) : RGB(0x6B, 0x72, 0x80);
+}
+
+static COLORREF GetGraphGridColor()
+{
+	if (IsGraphHighContrast())
+		return GetSysColor(COLOR_GRAYTEXT);
+	return CTheme::Instance().IsDarkTheme() ? RGB(0x3A, 0x3A, 0x3A) : RGB(0xE5, 0xE7, 0xEB);
+}
+
+// linear interpolation between two colors, t = 0 -> from, t = 1 -> to
+static COLORREF BlendColor(COLORREF from, COLORREF to, float t)
+{
+	if (t < 0.0f)
+		t = 0.0f;
+	else if (t > 1.0f)
+		t = 1.0f;
+	const auto lerp = [t](BYTE a, BYTE b) { return static_cast<BYTE>(static_cast<float>(a) + (static_cast<float>(b) - static_cast<float>(a)) * t + 0.5f); };
+	return RGB(lerp(GetRValue(from), GetRValue(to)), lerp(GetGValue(from), GetGValue(to)), lerp(GetBValue(from), GetBValue(to)));
+}
+
+static Gdiplus::Color ToGdiColor(COLORREF col, BYTE alpha = 255)
+{
+	return Gdiplus::Color(alpha, GetRValue(col), GetGValue(col), GetBValue(col));
+}
+
+// rectangle with rounded top corners (used for bars)
+static void AddTopRoundedRect(Gdiplus::GraphicsPath& path, const Gdiplus::RectF& rc, Gdiplus::REAL radius)
+{
+	if (radius > rc.Width / 2)
+		radius = rc.Width / 2;
+	if (radius > rc.Height)
+		radius = rc.Height;
+	if (radius < 0.5f)
+	{
+		path.AddRectangle(rc);
+		return;
+	}
+	const Gdiplus::REAL diameter = radius * 2;
+	path.AddArc(rc.X, rc.Y, diameter, diameter, 180.0f, 90.0f);
+	path.AddArc(rc.GetRight() - diameter, rc.Y, diameter, diameter, 270.0f, 90.0f);
+	path.AddLine(rc.GetRight(), rc.GetBottom(), rc.X, rc.GetBottom());
+	path.CloseFigure();
+}
+
 //
 void MyGraph::DrawGraph(CDC& dc)
 {
@@ -685,35 +770,41 @@ void MyGraph::DrawGraph(CDC& dc)
 	if (GetMaxSeriesSize()) {
 		dc.SetBkMode(TRANSPARENT);
 
-		dc.SetTextColor(CTheme::Instance().IsDarkTheme() ? CTheme::darkTextColor : GetSysColor(COLOR_WINDOWTEXT));
-		auto themePen = CreatePen(PS_SOLID, 1, CTheme::Instance().IsDarkTheme() ? CTheme::darkTextColor : GetSysColor(COLOR_WINDOWTEXT));
-		auto themeBrush = CreateSolidBrush(CTheme::Instance().IsDarkTheme() ? CTheme::darkBkColor : GetSysColor(COLOR_WINDOW));
+		DWORD backgroundColor = GetGraphBkColor();
+		dc.SetTextColor(GetGraphTextColor());
+		auto themePen = CreatePen(PS_SOLID, 1, GetGraphGridColor());
+		auto themeBrush = CreateSolidBrush(backgroundColor);
 		auto oldThemePen = dc.SelectObject(themePen);
 		auto oldThemeBrush = dc.SelectObject(themeBrush);
 
-		// Populate the colors as a group of evenly spaced colors of maximum
-		// saturation.
-		int nColorsDelta(240 / GetMaxSeriesSize());
+		if (IsGraphHighContrast()) {
+			// Populate the colors as a group of evenly spaced colors of maximum
+			// saturation.
+			int nColorsDelta(240 / GetMaxSeriesSize());
 
-		int baseColorL = 120;
-		int diffColorL = 60;
-		DWORD backgroundColor = CTheme::Instance().IsDarkTheme() ? CTheme::darkBkColor : GetSysColor(COLOR_WINDOW);
-		// If graph is a non-stacked line graph, use darker colors if system window color is light.
-#if 0
-		if (m_eGraphType == MyGraph::Line && !m_bStackedGraph) {
-			int backgroundLuma = (GetRValue(backgroundColor) + GetGValue(backgroundColor) + GetBValue(backgroundColor)) / 3;
-			if (backgroundLuma > 128) {
-				baseColorL = 70;
-				diffColorL = 50;
+			int baseColorL = 120;
+			int diffColorL = 60;
+			for (WORD nGroup = 0; nGroup < GetMaxSeriesSize(); ++nGroup) {
+				WORD colorH = static_cast<WORD>(nColorsDelta * nGroup);
+				WORD colorL = static_cast<WORD>(baseColorL + (diffColorL * (nGroup % 2)));
+				WORD colorS = static_cast<WORD>(180) + (30 * ((1 - nGroup % 2) * (nGroup % 3)));
+				COLORREF cr(MyGraph::HLStoRGB(colorH, colorL, colorS));	// Populate colors cleverly
+				m_dwaColors.SetAtGrow(nGroup, cr);
 			}
 		}
-#endif
-		for (WORD nGroup = 0; nGroup < GetMaxSeriesSize(); ++nGroup) {
-			WORD colorH = static_cast<WORD>(nColorsDelta * nGroup);
-			WORD colorL = static_cast<WORD>(baseColorL + (diffColorL * (nGroup % 2)));
-			WORD colorS = static_cast<WORD>(180) + (30 * ((1 - nGroup % 2) * (nGroup % 3)));
-			COLORREF cr(MyGraph::HLStoRGB(colorH, colorL, colorS));	// Populate colors cleverly
-			m_dwaColors.SetAtGrow(nGroup, cr);
+		else {
+			// Use the shared palette; when there are more groups than palette
+			// entries, cycle through it using darker/lighter variants.
+			const int nPaletteSize = static_cast<int>(_countof(s_seriesPalette));
+			for (int nGroup = 0; nGroup < GetMaxSeriesSize(); ++nGroup) {
+				COLORREF cr = s_seriesPalette[nGroup % nPaletteSize];
+				const int nCycle = nGroup / nPaletteSize;
+				if (nCycle % 3 == 1)
+					cr = BlendColor(cr, RGB(0, 0, 0), 0.3f);
+				else if (nCycle % 3 == 2)
+					cr = BlendColor(cr, RGB(255, 255, 255), 0.35f);
+				m_dwaColors.SetAtGrow(nGroup, cr);
+			}
 		}
 
 		// Reduce the graphable area by the frame window and status bar.  We will
@@ -772,10 +863,14 @@ void MyGraph::DrawTitle(CDC& dc)
 	VALIDATE;
 	ASSERT_VALID(&dc);
 
-	// Create the title font.
+	// Create the title font (semi bold).
+	LOGFONT lfTitle = { 0 };
+	lfTitle.lfHeight = max(m_rcGraph.Width() / TITLE_DIVISOR, MIN_FONT_SIZE);
+	lfTitle.lfWeight = FW_SEMIBOLD;
+	lfTitle.lfCharSet = DEFAULT_CHARSET;
+	wcscpy_s(lfTitle.lfFaceName, s_graphFontFace);
 	CFont fontTitle;
-	VERIFY(fontTitle.CreatePointFont(max(m_rcGraph.Width() / TITLE_DIVISOR, MIN_FONT_SIZE),
-		L"Arial", &dc));
+	VERIFY(fontTitle.CreatePointFontIndirect(&lfTitle, &dc));
 	CFont* pFontOld = dc.SelectObject(&fontTitle);
 	ASSERT_VALID(pFontOld);
 
@@ -788,8 +883,10 @@ void MyGraph::DrawTitle(CDC& dc)
 
 	m_rcTitle.right = m_rcGraph.Width() + GAP_PIXELS;
 
+	COLORREF crOldText = dc.SetTextColor(GetGraphTextColor());
 	dc.DrawText(m_sTitle, m_rcTitle, DT_CENTER | DT_NOPREFIX | DT_SINGLELINE |
 		DT_TOP);
+	dc.SetTextColor(crOldText);
 
 	VERIFY(dc.SelectObject(pFontOld));
 	fontTitle.DeleteObject();
@@ -821,7 +918,7 @@ void MyGraph::SetupAxes(CDC& dc)
 		m_nAxisTickLabelHeight = max(int(m_nAxisLabelHeight*0.8), MIN_FONT_SIZE);
 
 		CFont fontTickLabels;
-		VERIFY(fontTickLabels.CreatePointFont(m_nAxisTickLabelHeight, L"Arial", &dc));
+		VERIFY(fontTickLabels.CreatePointFont(m_nAxisTickLabelHeight, s_graphFontFace, &dc));
 		// Select font and store the old.
 		CFont* pFontOld = dc.SelectObject(&fontTickLabels);
 		ASSERT_VALID(pFontOld);
@@ -854,7 +951,7 @@ void MyGraph::DrawLegend(CDC& dc)
 	// Create the legend font.
 	CFont fontLegend;
 	int pointFontHeight = max(m_rcGraph.Height() / LEGEND_DIVISOR, MIN_FONT_SIZE);
-	VERIFY(fontLegend.CreatePointFont(pointFontHeight, L"Arial", &dc));
+	VERIFY(fontLegend.CreatePointFont(pointFontHeight, s_graphFontFace, &dc));
 
 	// Get the height of each label.
 	LOGFONT lf = { 0 };
@@ -879,7 +976,7 @@ void MyGraph::DrawLegend(CDC& dc)
 	// If the optimalPointFontHeight is different from the initial one, create a new legend font
 	if (optimalPointFontHeight != pointFontHeight) {
 		fontLegend.DeleteObject();
-		VERIFY(fontLegend.CreatePointFont(optimalPointFontHeight, L"Arial", &dc));
+		VERIFY(fontLegend.CreatePointFont(optimalPointFontHeight, s_graphFontFace, &dc));
 		VERIFY(fontLegend.GetLogFont(&lf));
 		nLabelHeight = max(1l, abs(lf.lfHeight));
 	}
@@ -900,21 +997,35 @@ void MyGraph::DrawLegend(CDC& dc)
 	// Determine actual size of legend.  A buffer of (GAP_PIXELS / 2) on each side,
 	// plus the height of each label based on the pint size of the font.
 	int nLegendHeight = (GAP_PIXELS / 2) + (nShownAuthors * nLabelHeight) + (GAP_PIXELS / 2);
-	// Draw the legend border.  Allow LEGEND_COLOR_BAR_PIXELS pixels for
-	// display of label bars.
+	// Determine the legend area.  Allow LEGEND_COLOR_BAR_PIXELS pixels for
+	// display of the color markers. No frame is drawn (modern, clean look).
 	m_rcLegend.top = (m_rcGraph.Height() - nLegendHeight) / 2;
 	m_rcLegend.bottom = m_rcLegend.top + nLegendHeight;
 	m_rcLegend.right = m_rcGraph.Width() - GAP_PIXELS;
 	m_rcLegend.left = m_rcLegend.right - GetMaxLegendLabelLength(dc) -
 		LEGEND_COLOR_BAR_WIDTH_PIXELS;
-	VERIFY(dc.Rectangle(m_rcLegend));
 
 	int skipped_row = -1; // if != -1, this is the row that we show the ... in
 	if (nShownAuthors < GetMaxSeriesSize())
 		skipped_row = nShownAuthors-2;
 
-	dc.SetTextColor(CTheme::Instance().IsDarkTheme() ? CTheme::darkTextColor : GetSysColor(COLOR_WINDOWTEXT));
-	// Draw each group's label and bar.
+	// round color dots in front of the labels
+	int nDotDiameter = min(nLabelHeight * 6 / 10, CDPIAware::Instance().ScaleX(GetSafeHwnd(), 10));
+	nDotDiameter = min(nDotDiameter, LEGEND_COLOR_BAR_WIDTH_PIXELS - 3 * GAP_PIXELS);
+	nDotDiameter = max(nDotDiameter, 4);
+	const int nTextLeft = m_rcLegend.left + GAP_PIXELS + nDotDiameter + GAP_PIXELS;
+
+	// vertical center of the text relative to the label top (between cap height and baseline)
+	TEXTMETRIC tm = { 0 };
+	dc.GetTextMetrics(&tm);
+	const int nTextCenterOffset = (tm.tmInternalLeading + tm.tmAscent) / 2;
+
+	std::vector<Gdiplus::RectF> dotRects;
+	std::vector<COLORREF> dotColors;
+
+	const COLORREF crText = GetGraphTextColor();
+	const COLORREF crMuted = GetGraphMutedColor();
+	// Draw each group's label and color marker.
 	for (int nGroup = 0; nGroup < nShownAuthors; ++nGroup) {
 
 		int nLabelTop(m_rcLegend.top + (nGroup * nLabelHeight) +
@@ -927,7 +1038,8 @@ void MyGraph::DrawLegend(CDC& dc)
 		{
 			if (nGroup == skipped_row) {
 				// draw the dots
-				VERIFY(dc.TextOut(m_rcLegend.left + GAP_PIXELS, nLabelTop, L"..."));
+				dc.SetTextColor(crMuted);
+				VERIFY(dc.TextOut(nTextLeft, nLabelTop, L"..."));
 				continue;
 			}
 			if (nGroup == nShownAuthors-1) {
@@ -936,33 +1048,33 @@ void MyGraph::DrawLegend(CDC& dc)
 			}
 		}
 		// Draw the label.
-		VERIFY(dc.TextOut(m_rcLegend.left + GAP_PIXELS, nLabelTop,
+		dc.SetTextColor(crText);
+		VERIFY(dc.TextOut(nTextLeft, nLabelTop,
 			m_saLegendLabels.GetAt(nShownGroup)));
 
-		// Determine the bar.
-		CRect rcBar;
-		rcBar.left = m_rcLegend.left + GAP_PIXELS + GetMaxLegendLabelLength(dc) + GAP_PIXELS;
-		rcBar.top = nLabelTop + LEGEND_COLOR_BAR_GAP_PIXELS;
-		rcBar.right = m_rcLegend.right - GAP_PIXELS;
-		rcBar.bottom = rcBar.top + nLabelHeight - LEGEND_COLOR_BAR_GAP_PIXELS;
-		VERIFY(dc.Rectangle(rcBar));
-
-		// Draw bar for group.
-		COLORREF crBar(m_dwaColors.GetAt(nShownGroup));
-		CBrush br(crBar);
-
-		CBrush* pBrushOld = dc.SelectObject(&br);
-		ASSERT_VALID(pBrushOld);
-
-		rcBar.DeflateRect(LEGEND_COLOR_BAR_GAP_PIXELS, LEGEND_COLOR_BAR_GAP_PIXELS);
-		dc.FillRect(rcBar, &br);
-
-		dc.SelectObject(pBrushOld);
-		br.DeleteObject();
+		// Remember the color marker.
+		const int nDotTop = nLabelTop + nTextCenterOffset - nDotDiameter / 2;
+		dotRects.emplace_back(static_cast<Gdiplus::REAL>(m_rcLegend.left + GAP_PIXELS), static_cast<Gdiplus::REAL>(nDotTop),
+							  static_cast<Gdiplus::REAL>(nDotDiameter), static_cast<Gdiplus::REAL>(nDotDiameter));
+		dotColors.push_back(m_dwaColors.GetAt(nShownGroup));
 	}
 
 	VERIFY(dc.SelectObject(pFontOld));
 	fontLegend.DeleteObject();
+
+	// Draw the color markers.
+	{
+		Gdiplus::Graphics graphics(dc.GetSafeHdc());
+		graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+		for (size_t i = 0; i < dotRects.size(); ++i) {
+			Gdiplus::SolidBrush brDot(ToGdiColor(dotColors[i]));
+			graphics.FillEllipse(&brDot, dotRects[i]);
+			if (IsGraphHighContrast()) {
+				Gdiplus::Pen penDot(ToGdiColor(GetSysColor(COLOR_WINDOWTEXT)), 1.0f);
+				graphics.DrawEllipse(&penDot, dotRects[i]);
+			}
+		}
+	}
 }
 
 //
@@ -972,29 +1084,30 @@ void MyGraph::DrawAxes(CDC& dc) const
 	ASSERT_VALID(&dc);
 	_ASSERTE(MyGraph::GraphType::PieChart != m_eGraphType);
 
-	dc.SetTextColor(CTheme::Instance().IsDarkTheme() ? CTheme::darkTextColor : GetSysColor(COLOR_WINDOWTEXT));
+	const COLORREF crMuted = GetGraphMutedColor();
+	const COLORREF crGrid = GetGraphGridColor();
+	dc.SetTextColor(crMuted);
 
-	// Draw y axis.
-	dc.MoveTo(m_ptOrigin);
-	VERIFY(dc.LineTo(m_ptOrigin.x, m_ptOrigin.y - m_nYAxisHeight));
-
-	// Draw x axis.
-	dc.MoveTo(m_ptOrigin);
-
+	// Right end of the plot area.
+	int nPlotRight = m_ptOrigin.x + m_nXAxisWidth;
 	if (m_saLegendLabels.GetSize()) {
-		VERIFY(dc.LineTo(m_ptOrigin.x +
-			(m_nXAxisWidth - m_rcLegend.Width() - (GAP_PIXELS * 2)),
-			m_ptOrigin.y));
+		nPlotRight = m_ptOrigin.x + (m_nXAxisWidth - m_rcLegend.Width() - (GAP_PIXELS * 2));
 	}
-	else {
-		VERIFY(dc.LineTo(m_ptOrigin.x + m_nXAxisWidth, m_ptOrigin.y));
-	}
+
+	// Soft horizontal grid lines, a slightly stronger base line and no frame/box.
+	CPen penGrid(PS_SOLID, 1, crGrid);
+	CPen penBase(PS_SOLID, max(1, CDPIAware::Instance().ScaleX(GetSafeHwnd(), 1)), IsGraphHighContrast() ? GetSysColor(COLOR_WINDOWTEXT) : BlendColor(crGrid, crMuted, 0.4f));
+
+	// Draw x axis (base line).
+	CPen* pPenOld = dc.SelectObject(&penBase);
+	dc.MoveTo(m_ptOrigin);
+	VERIFY(dc.LineTo(nPlotRight, m_ptOrigin.y));
 
 	// Note: m_nAxisLabelHeight and m_nAxisTickLabelHeight have been calculated in SetupAxis()
 
 	// Create the x-axis label font.
 	CFont fontXAxis;
-	VERIFY(fontXAxis.CreatePointFont(m_nAxisLabelHeight, L"Arial", &dc));
+	VERIFY(fontXAxis.CreatePointFont(m_nAxisLabelHeight, s_graphFontFace, &dc));
 
 	// Obtain the height of the font in device coordinates.
 	LOGFONT pLF;
@@ -1012,12 +1125,12 @@ void MyGraph::DrawAxes(CDC& dc) const
 		/* bItalic */ false,
 		/* bUnderline */ false,
 		/* cStrikeOut */ 0,
-		ANSI_CHARSET,
+		DEFAULT_CHARSET,
 		OUT_DEFAULT_PRECIS,
 		CLIP_DEFAULT_PRECIS,
-		PROOF_QUALITY,
+		CLEARTYPE_QUALITY,
 		VARIABLE_PITCH | FF_DONTCARE,
-		L"Arial")
+		s_graphFontFace)
 	);
 
 	// Set the y-axis label font and draw the label.
@@ -1051,14 +1164,17 @@ void MyGraph::DrawAxes(CDC& dc) const
 
 	// create tick label font and set it in the device context
 	CFont fontTickLabels;
-	VERIFY(fontTickLabels.CreatePointFont(m_nAxisTickLabelHeight, L"Arial", &dc));
+	VERIFY(fontTickLabels.CreatePointFont(m_nAxisTickLabelHeight, s_graphFontFace, &dc));
 	VERIFY(dc.SelectObject(&fontTickLabels));
 
+	dc.SelectObject(&penGrid);
 	for (int nTick = 0; nTick < nTickCount; ++nTick)
 	{
 		int nTickYLocation = static_cast<int>(m_ptOrigin.y - tickSpace * (nTick + 1) + 0.5);
-		dc.MoveTo(m_ptOrigin.x - TICK_PIXELS, nTickYLocation);
-		VERIFY(dc.LineTo(m_ptOrigin.x + TICK_PIXELS, nTickYLocation));
+
+		// Draw the horizontal grid line.
+		dc.MoveTo(m_ptOrigin.x, nTickYLocation);
+		VERIFY(dc.LineTo(nPlotRight, nTickYLocation));
 
 		// Draw tick label.
 		CString sTickLabel;
@@ -1069,7 +1185,7 @@ void MyGraph::DrawAxes(CDC& dc) const
 			nTickYLocation - sizTickLabel.cy/2, sTickLabel));
 	}
 
-	// Draw X axis tick marks.
+	// Draw X axis labels.
 	POSITION pos(m_olMyGraphSeries.GetHeadPosition());
 	int nSeries(0);
 
@@ -1097,9 +1213,6 @@ void MyGraph::DrawAxes(CDC& dc) const
 			int nTickXLocation(m_ptOrigin.x + ((nSeries + 1) * nSeriesSpace) -
 				(nSeriesSpace / 2));
 
-			dc.MoveTo(nTickXLocation, m_ptOrigin.y - TICK_PIXELS);
-			VERIFY(dc.LineTo(nTickXLocation, m_ptOrigin.y + TICK_PIXELS));
-
 			// Draw x-axis tick label.
 			CString sTickLabel(pSeries->GetLabel());
 			CSize sizTickLabel(dc.GetTextExtent(sTickLabel));
@@ -1111,10 +1224,12 @@ void MyGraph::DrawAxes(CDC& dc) const
 		}
 	}
 
+	dc.SelectObject(pPenOld);
 	VERIFY(dc.SelectObject(pFontOld));
 	fontXAxis.DeleteObject();
 	fontYAxis.DeleteObject();
 	fontTickLabels.DeleteObject();
+	dc.SetTextColor(GetGraphTextColor());
 }
 
 //
@@ -1151,6 +1266,17 @@ void MyGraph::DrawSeriesBar(CDC& dc) const
 		maxSeriesPlotSize = barWidth;
 	}
 
+	const float fScale = CDPIAware::Instance().ScaleFactorX(GetSafeHwnd());
+	const bool bHighContrast = IsGraphHighContrast();
+	// small gap between adjacent bars of a series, if there's enough room
+	const auto barInset = static_cast<Gdiplus::REAL>((!m_bStackedGraph && barWidth > 6.0 * fScale) ? max(1.0f, fScale) : 0.0f);
+	const auto cornerRadius = static_cast<Gdiplus::REAL>(4.0f * fScale);
+
+	Gdiplus::Graphics graphics(dc.GetSafeHdc());
+	graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+	graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+	Gdiplus::Pen penHighContrast(ToGdiColor(GetSysColor(COLOR_WINDOWTEXT)), 1.0f);
+
 	// Iterate the series.
 	POSITION pos(m_olMyGraphSeries.GetHeadPosition());
 	int nSeries(0);
@@ -1167,11 +1293,19 @@ void MyGraph::DrawSeriesBar(CDC& dc) const
 
 		double stackAccumulator(0.0);
 
+			// for stacked bars only the top most segment gets rounded corners
+			int nTopGroup = -1;
+			for (int nGroup = 0; nGroup < GetMaxSeriesSize(); ++nGroup) {
+				if (pSeries->GetData(nGroup))
+					nTopGroup = nGroup;
+			}
+
 			for (int nGroup = 0; nGroup < GetMaxSeriesSize(); ++nGroup) {
 				if (pSeries->GetData(nGroup)) {
 					int nMaxDataValue(GetMaxDataValue());
 					nMaxDataValue = max(nMaxDataValue, 1);
 					double barTop = m_ptOrigin.y - static_cast<double>(m_nYAxisHeight) * pSeries->GetData(nGroup) / static_cast<double>(nMaxDataValue) - stackAccumulator;
+					double barBottom = static_cast<double>(m_ptOrigin.y) - stackAccumulator;
 
 					CRect rcBar;
 					rcBar.left = static_cast<int>(runningLeft);
@@ -1187,13 +1321,26 @@ void MyGraph::DrawSeriesBar(CDC& dc) const
 					pSeries->SetTipRegion(nGroup, rcBar);
 
 					COLORREF crBar(m_dwaColors.GetAt(nGroup));
-					CBrush br(crBar);
-					CBrush* pBrushOld = dc.SelectObject(&br);
-					ASSERT_VALID(pBrushOld);
-
-					VERIFY(dc.Rectangle(rcBar));
-					dc.SelectObject(pBrushOld);
-					br.DeleteObject();
+					const Gdiplus::RectF rcfBar(static_cast<Gdiplus::REAL>(runningLeft) + barInset,
+												static_cast<Gdiplus::REAL>(barTop),
+												static_cast<Gdiplus::REAL>(barWidth) - 2 * barInset,
+												static_cast<Gdiplus::REAL>(barBottom - barTop));
+					if (rcfBar.Width > 0.0f && rcfBar.Height > 0.0f) {
+						const Gdiplus::REAL radius = (m_bStackedGraph && nGroup != nTopGroup) ? 0.0f : cornerRadius;
+						Gdiplus::GraphicsPath path;
+						AddTopRoundedRect(path, rcfBar, radius);
+						if (bHighContrast) {
+							Gdiplus::SolidBrush brBar(ToGdiColor(crBar));
+							graphics.FillPath(&brBar, &path);
+							graphics.DrawPath(&penHighContrast, &path);
+						}
+						else {
+							// subtle vertical gradient of the series color
+							const Gdiplus::RectF rcfGradient(rcfBar.X, rcfBar.Y - 1.0f, rcfBar.Width, rcfBar.Height + 2.0f);
+							Gdiplus::LinearGradientBrush brBar(rcfGradient, ToGdiColor(BlendColor(crBar, RGB(255, 255, 255), 0.22f)), ToGdiColor(crBar), Gdiplus::LinearGradientModeVertical);
+							graphics.FillPath(&brBar, &path);
+						}
+					}
 
 					if(!m_bStackedGraph){
 						runningLeft += barWidth;
@@ -1206,10 +1353,13 @@ void MyGraph::DrawSeriesBar(CDC& dc) const
 	}
 
 	if (!m_bStackedGraph) {
+		// dashed average line
 		int nMaxDataValue = max(GetMaxDataValue(), 1);
 		double barTop = m_ptOrigin.y - static_cast<double>(m_nYAxisHeight) * (GetAverageDataValue() / static_cast<double>(nMaxDataValue));
-		dc.MoveTo(m_ptOrigin.x, static_cast<int>(barTop));
-		VERIFY(dc.LineTo(m_ptOrigin.x + (m_nXAxisWidth - m_rcLegend.Width() - (GAP_PIXELS * 2)), static_cast<int>(barTop)));
+		Gdiplus::Pen penAverage(ToGdiColor(GetGraphMutedColor()), max(1.0f, 1.25f * fScale));
+		penAverage.SetDashStyle(Gdiplus::DashStyleDash);
+		graphics.DrawLine(&penAverage, static_cast<Gdiplus::REAL>(m_ptOrigin.x), static_cast<Gdiplus::REAL>(static_cast<int>(barTop)),
+						  static_cast<Gdiplus::REAL>(m_ptOrigin.x + (m_nXAxisWidth - m_rcLegend.Width() - (GAP_PIXELS * 2))), static_cast<Gdiplus::REAL>(static_cast<int>(barTop)));
 	}
 }
 
@@ -1220,90 +1370,111 @@ void MyGraph::DrawSeriesLine(CDC& dc) const
 	ASSERT_VALID(&dc);
 	_ASSERTE(!m_bStackedGraph);
 
+	const int nSeriesCount = static_cast<int>(m_olMyGraphSeries.GetCount());
+
+	// How much space does each series get (includes inter series space)?
+	int nSeriesSpace(0);
+	if (m_saLegendLabels.GetSize())
+		nSeriesSpace = (m_nXAxisWidth - m_rcLegend.Width() - (GAP_PIXELS * 2)) / nSeriesCount;
+	else
+		nSeriesSpace = m_nXAxisWidth / nSeriesCount;
+
+	int nMaxDataValue(GetMaxDataValue());
+	nMaxDataValue = max(nMaxDataValue, 1);
+
+	const float fScale = CDPIAware::Instance().ScaleFactorX(GetSafeHwnd());
+	const auto lineWidth = static_cast<Gdiplus::REAL>(max(1.5f, 2.0f * fScale));
+	const auto markerRadius = static_cast<Gdiplus::REAL>(3.0f * fScale);
+	const auto markerRing = static_cast<Gdiplus::REAL>(1.5f * fScale);
+	// only draw the round markers if the points are not too dense
+	const bool bDrawMarkers = nSeriesSpace >= static_cast<int>(4.0f * markerRadius);
+
+	Gdiplus::Graphics graphics(dc.GetSafeHdc());
+	graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+	Gdiplus::SolidBrush brBackground(ToGdiColor(GetGraphBkColor()));
+
+	std::vector<Gdiplus::PointF> run;
+	std::vector<Gdiplus::PointF> markers;
+
 	// Iterate the groups.
-	CPoint ptLastLoc(0,0);
-	int dataLastLoc(0);
-
 	for (int nGroup = 0; nGroup < GetMaxSeriesSize(); nGroup++) {
-		// How much space does each series get (includes inter series space)?
-		int nSeriesSpace(0);
+		// Build objects.
+		COLORREF crLine(m_dwaColors.GetAt(nGroup));
+		Gdiplus::Pen penLine(ToGdiColor(crLine), lineWidth);
+		penLine.SetLineJoin(Gdiplus::LineJoinRound);
+		penLine.SetStartCap(Gdiplus::LineCapRound);
+		penLine.SetEndCap(Gdiplus::LineCapRound);
+		Gdiplus::SolidBrush brMarker(ToGdiColor(crLine));
 
-		if (m_saLegendLabels.GetSize())
-			nSeriesSpace = (m_nXAxisWidth - m_rcLegend.Width() - (GAP_PIXELS * 2)) / static_cast<int>(m_olMyGraphSeries.GetCount());
-		else
-			nSeriesSpace = m_nXAxisWidth / static_cast<int>(m_olMyGraphSeries.GetCount());
+		const auto flushRun = [&]() {
+			if (run.size() >= 2)
+				graphics.DrawLines(&penLine, run.data(), static_cast<INT>(run.size()));
+			run.clear();
+		};
 
-		// Determine width of bars.
-		int nMaxSeriesSize(GetMaxSeriesSize());
-		nMaxSeriesSize = max(nMaxSeriesSize, 1);
-		int nBarWidth(nSeriesSpace / nMaxSeriesSize);
-
-		if (1 < m_olMyGraphSeries.GetCount())
-			nBarWidth = static_cast<int>(static_cast<double>(nBarWidth) * INTERSERIES_PERCENT_USED);
-
-		// This is the width of the largest series (no inter series space).
-		//int nMaxSeriesPlotSize(GetMaxSeriesSize() * nBarWidth);
+		CPoint ptLastLoc(0, 0);
+		int dataLastLoc(0);
+		markers.clear();
 
 		// Iterate the series.
 		POSITION pos(m_olMyGraphSeries.GetHeadPosition());
 
-		// Build objects.
-		COLORREF crLine(m_dwaColors.GetAt(nGroup));
-		CBrush br(crLine);
-		CBrush* pBrushOld = dc.SelectObject(&br);
-		ASSERT_VALID(pBrushOld);
-		CPen penLine(PS_SOLID, 1, crLine);
-		CPen* pPenOld = dc.SelectObject(&penLine);
-		ASSERT_VALID(pPenOld);
-
-		for (int nSeries = 0; nSeries < m_olMyGraphSeries.GetCount(); ++nSeries) {
+		for (int nSeries = 0; nSeries < nSeriesCount; ++nSeries) {
 			MyGraphSeries* pSeries = m_olMyGraphSeries.GetNext(pos);
 			ASSERT_VALID(pSeries);
 
-			// Get x and y location of center of ellipse.
+			// Get x and y location of the data point.
 			CPoint ptLoc(0,0);
 
 			ptLoc.x = m_ptOrigin.x + (((nSeries + 1) * nSeriesSpace) -
 				(nSeriesSpace / 2));
 
-			int nMaxDataValue(GetMaxDataValue());
-			nMaxDataValue = max(nMaxDataValue, 1);
-			double dLineHeight(pSeries->GetData(nGroup) * m_nYAxisHeight /
-				double(nMaxDataValue));
+			const int nData = pSeries->GetData(nGroup);
+			double dLineHeight(nData * m_nYAxisHeight / double(nMaxDataValue));
 
 			ptLoc.y = static_cast<int>(static_cast<double>(m_ptOrigin.y) - dLineHeight);
 
-
 			// Draw line back to last data member.
-			if (nSeries > 0 && (pSeries->GetData(nGroup)!=0 || dataLastLoc != 0)) {
-				dc.MoveTo(ptLastLoc.x, ptLastLoc.y - 1);
-				VERIFY(dc.LineTo(ptLoc.x - 1, ptLoc.y - 1));
+			if (nSeries > 0 && (nData != 0 || dataLastLoc != 0)) {
+				if (run.empty())
+					run.emplace_back(static_cast<Gdiplus::REAL>(ptLastLoc.x), static_cast<Gdiplus::REAL>(ptLastLoc.y));
+				run.emplace_back(static_cast<Gdiplus::REAL>(ptLoc.x), static_cast<Gdiplus::REAL>(ptLoc.y));
 			}
+			else
+				flushRun();
 
-			// Now draw ellipse.
+			// Remember the marker.
+			if (nData != 0)
+				markers.emplace_back(static_cast<Gdiplus::REAL>(ptLoc.x), static_cast<Gdiplus::REAL>(ptLoc.y));
+
 			CRect rcEllipse(ptLoc.x - 3, ptLoc.y - 3, ptLoc.x + 3, ptLoc.y + 3);
-			if(pSeries->GetData(nGroup)!=0){
-				VERIFY(dc.Ellipse(rcEllipse));
-			}
-			if (m_olMyGraphSeries.GetCount() < 40)
+			if (nSeriesCount < 40)
 			{
 				pSeries->SetTipRegion(nGroup, rcEllipse);
 			}
 
 			// Save last pt and data
 			ptLastLoc = ptLoc;
-			dataLastLoc = pSeries->GetData(nGroup);
+			dataLastLoc = nData;
 		}
-		VERIFY(dc.SelectObject(pPenOld));
-		penLine.DeleteObject();
-		VERIFY(dc.SelectObject(pBrushOld));
-		br.DeleteObject();
+		flushRun();
+
+		// round markers with a thin ring in the background color
+		if (bDrawMarkers) {
+			for (const auto& pt : markers) {
+				const Gdiplus::REAL outer = markerRadius + markerRing;
+				graphics.FillEllipse(&brBackground, pt.X - outer, pt.Y - outer, 2 * outer, 2 * outer);
+				graphics.FillEllipse(&brMarker, pt.X - markerRadius, pt.Y - markerRadius, 2 * markerRadius, 2 * markerRadius);
+			}
+		}
 	}
 
-	int nMaxDataValue = max(GetMaxDataValue(), 1);
+	// dashed average line
 	double barTop = m_ptOrigin.y - static_cast<double>(m_nYAxisHeight) * (GetAverageDataValue() / static_cast<double>(nMaxDataValue));
-	dc.MoveTo(m_ptOrigin.x, static_cast<int>(barTop));
-	VERIFY(dc.LineTo(m_ptOrigin.x + (m_nXAxisWidth - m_rcLegend.Width() - (GAP_PIXELS * 2)), static_cast<int>(barTop)));
+	Gdiplus::Pen penAverage(ToGdiColor(GetGraphMutedColor()), max(1.0f, 1.25f * fScale));
+	penAverage.SetDashStyle(Gdiplus::DashStyleDash);
+	graphics.DrawLine(&penAverage, static_cast<Gdiplus::REAL>(m_ptOrigin.x), static_cast<Gdiplus::REAL>(static_cast<int>(barTop)),
+					  static_cast<Gdiplus::REAL>(m_ptOrigin.x + (m_nXAxisWidth - m_rcLegend.Width() - (GAP_PIXELS * 2))), static_cast<Gdiplus::REAL>(static_cast<int>(barTop)));
 }
 
 //
@@ -1337,22 +1508,21 @@ void MyGraph::DrawSeriesLineStacked(CDC& dc) const
 	nMaxDataValue = max(nMaxDataValue, 1);
 	double dYScaling = double(m_nYAxisHeight) / nMaxDataValue;
 
+	const float fScale = CDPIAware::Instance().ScaleFactorX(GetSafeHwnd());
+	const bool bHighContrast = IsGraphHighContrast();
+
+	Gdiplus::Graphics graphics(dc.GetSafeHdc());
+	graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+	// areas are separated by a thin line in the background color
+	Gdiplus::Pen penSeparator(ToGdiColor(GetGraphBkColor()), max(1.0f, fScale));
+	penSeparator.SetLineJoin(Gdiplus::LineJoinRound);
+
+	std::vector<Gdiplus::PointF> points;
+
 	// Iterate the groups.
 	for (int nGroup = 0; nGroup < GetMaxSeriesSize(); nGroup++) {
 		// Build objects.
 		COLORREF crGroup(m_dwaColors.GetAt(nGroup));
-		CBrush br(crGroup);
-		CBrush* pBrushOld = dc.SelectObject(&br);
-		ASSERT_VALID(pBrushOld);
-		// For polygon outline, use average of this and previous color, and darken it.
-		COLORREF crPrevGroup(nGroup > 0 ? m_dwaColors.GetAt(nGroup-1) : crGroup);
-		COLORREF crOutline = RGB(
-			(GetRValue(crGroup)+GetRValue(crPrevGroup))/3,
-			(GetGValue(crGroup)+GetGValue(crPrevGroup))/3,
-			(GetBValue(crGroup)+GetBValue(crPrevGroup))/3);
-		CPen penLine(PS_SOLID, 1, crOutline);
-		CPen* pPenOld = dc.SelectObject(&penLine);
-		ASSERT_VALID(pPenOld);
 
 		// Construct bottom part of polygon from current stack accumulator
 		for (int nPolyBottom = 0; nPolyBottom < nSeriesCount; ++nPolyBottom) {
@@ -1393,12 +1563,24 @@ void MyGraph::DrawSeriesLineStacked(CDC& dc) const
 		}
 
 		// Draw polygon
-		VERIFY(dc.Polygon(polygon.GetData(), static_cast<int>(polygon.GetSize())));
+		points.clear();
+		for (INT_PTR i = 0; i < polygon.GetSize(); ++i)
+			points.emplace_back(static_cast<Gdiplus::REAL>(polygon[i].x), static_cast<Gdiplus::REAL>(polygon[i].y));
 
-		VERIFY(dc.SelectObject(pPenOld));
-		penLine.DeleteObject();
-		VERIFY(dc.SelectObject(pBrushOld));
-		br.DeleteObject();
+		Gdiplus::SolidBrush brGroup(ToGdiColor(crGroup));
+		graphics.FillPolygon(&brGroup, points.data(), static_cast<INT>(points.size()));
+		if (bHighContrast) {
+			// For polygon outline, use average of this and previous color, and darken it.
+			COLORREF crPrevGroup(nGroup > 0 ? m_dwaColors.GetAt(nGroup-1) : crGroup);
+			COLORREF crOutline = RGB(
+				(GetRValue(crGroup)+GetRValue(crPrevGroup))/3,
+				(GetGValue(crGroup)+GetGValue(crPrevGroup))/3,
+				(GetBValue(crGroup)+GetBValue(crPrevGroup))/3);
+			Gdiplus::Pen penOutline(ToGdiColor(crOutline), 1.0f);
+			graphics.DrawPolygon(&penOutline, points.data(), static_cast<INT>(points.size()));
+		}
+		else
+			graphics.DrawPolygon(&penSeparator, points.data(), static_cast<INT>(points.size()));
 	}
 }
 
@@ -1450,9 +1632,17 @@ void MyGraph::DrawSeriesPie(CDC& dc) const
 	// Create font for labels.
 	CFont fontLabels;
 	int pointFontHeight = max(m_rcGraph.Height() / Y_AXIS_LABEL_DIVISOR, MIN_FONT_SIZE);
-	VERIFY(fontLabels.CreatePointFont(pointFontHeight, L"Arial", &dc));
+	VERIFY(fontLabels.CreatePointFont(pointFontHeight, s_graphFontFace, &dc));
 	CFont* pFontOld = dc.SelectObject(&fontLabels);
 	ASSERT_VALID(pFontOld);
+
+	const float fScale = CDPIAware::Instance().ScaleFactorX(GetSafeHwnd());
+	const bool bHighContrast = IsGraphHighContrast();
+	const COLORREF crBackground = GetGraphBkColor();
+	// the donut's hole
+	constexpr double DONUT_INNER_RATIO = 0.58;
+	// gaps between the slices
+	const auto gapWidth = static_cast<Gdiplus::REAL>(max(1.0f, 2.0f * fScale));
 
 	// Draw each pie.
 	int nPie(0);
@@ -1476,7 +1666,13 @@ void MyGraph::DrawSeriesPie(CDC& dc) const
 			rcPie.top = ptCenter.y - nRadius;
 			rcPie.bottom = ptCenter.y + nRadius;
 
+			const Gdiplus::REAL outerRadius = static_cast<Gdiplus::REAL>(nRadius);
+			const Gdiplus::REAL innerRadius = static_cast<Gdiplus::REAL>(nRadius * DONUT_INNER_RATIO);
+			const Gdiplus::RectF rcfOuter(static_cast<Gdiplus::REAL>(ptCenter.x) - outerRadius, static_cast<Gdiplus::REAL>(ptCenter.y) - outerRadius, 2 * outerRadius, 2 * outerRadius);
+			const Gdiplus::RectF rcfInner(static_cast<Gdiplus::REAL>(ptCenter.x) - innerRadius, static_cast<Gdiplus::REAL>(ptCenter.y) - innerRadius, 2 * innerRadius, 2 * innerRadius);
+
 			// Draw series label.
+			dc.SetTextColor(GetGraphTextColor());
 			CSize sizPieLabel(dc.GetTextExtent(pSeries->GetLabel()));
 
 			VERIFY(dc.TextOut(ptCenter.x - (sizPieLabel.cx / 2),
@@ -1488,6 +1684,7 @@ void MyGraph::DrawSeriesPie(CDC& dc) const
 			// Draw each wedge in this pie.
 			CPoint ptStart(rcPie.left, ptCenter.y);
 			double dRunningWedgeTotal(0.0);
+			double dStartDegrees(0.0);
 
 			for (int nGroup = 0; nGroup < m_saLegendLabels.GetSize(); ++nGroup) {
 				// Ignore empty wedges.
@@ -1516,14 +1713,7 @@ void MyGraph::DrawSeriesPie(CDC& dc) const
 					// so we just skip them instead.
 					int distance = abs(ptStart.x-ptEnd.x) + abs(ptStart.y-ptEnd.y);
 					if (drawEmptyWedges || distance > 1) {
-						// Draw wedge.
-						COLORREF crWedge(m_dwaColors.GetAt(nGroup));
-						CBrush br(crWedge);
-						CBrush* pBrushOld = dc.SelectObject(&br);
-						ASSERT_VALID(pBrushOld);
-						VERIFY(dc.Pie(rcPie, ptStart, ptEnd));
-
-						// Create a region from the path we create.
+						// Create a region from the path we create (used for the tooltips).
 						VERIFY(dc.BeginPath());
 						VERIFY(dc.Pie(rcPie, ptStart, ptEnd));
 						VERIFY(dc.EndPath());
@@ -1531,10 +1721,44 @@ void MyGraph::DrawSeriesPie(CDC& dc) const
 						VERIFY(prgnWedge->CreateFromPath(&dc));
 						pSeries->SetTipRegion(nGroup, prgnWedge.release());
 
+						// Draw wedge as a donut segment.
+						if (nRadius > 2) {
+							COLORREF crWedge(m_dwaColors.GetAt(nGroup));
+							Gdiplus::Graphics graphics(dc.GetSafeHdc());
+							graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+
+							Gdiplus::GraphicsPath path(Gdiplus::FillModeAlternate);
+							if (drawEmptyWedges) {
+								path.AddEllipse(rcfOuter);
+								path.AddEllipse(rcfInner);
+							}
+							else {
+								// GDI pie angles run counterclockwise starting at 180 degrees,
+								// GDI+ angles run clockwise starting at 0 degrees.
+								const auto sweep = static_cast<Gdiplus::REAL>(degrees - dStartDegrees);
+								const auto startAngle = static_cast<Gdiplus::REAL>(180.0 - degrees);
+								path.AddArc(rcfOuter, startAngle, sweep);
+								path.AddArc(rcfInner, startAngle + sweep, -sweep);
+								path.CloseFigure();
+							}
+
+							Gdiplus::SolidBrush brWedge(ToGdiColor(crWedge));
+							graphics.FillPath(&brWedge, &path);
+							if (bHighContrast) {
+								Gdiplus::Pen penOutline(ToGdiColor(GetSysColor(COLOR_WINDOWTEXT)), 1.0f);
+								graphics.DrawPath(&penOutline, &path);
+							}
+							else if (!drawEmptyWedges) {
+								// small gaps between the slices
+								Gdiplus::Pen penGap(ToGdiColor(crBackground), gapWidth);
+								penGap.SetLineJoin(Gdiplus::LineJoinRound);
+								graphics.DrawPath(&penGap, &path);
+							}
+						}
+
 						// Cleanup.
-						dc.SelectObject(pBrushOld);
-						br.DeleteObject();
 						ptStart = ptEnd;
+						dStartDegrees = degrees;
 					}
 				}
 			}
@@ -1544,9 +1768,11 @@ void MyGraph::DrawSeriesPie(CDC& dc) const
 	}
 
 	// Draw X axis title
+	dc.SetTextColor(GetGraphMutedColor());
 	CSize sizXLabel(dc.GetTextExtent(m_sXAxisLabel));
 	VERIFY(dc.TextOut(xOrigin + (nSeriesSpace * nPie - sizXLabel.cx)/2,
 		m_ptOrigin.y - m_nYAxisHeight/2 + nRadius + GAP_PIXELS*2 + sizXLabel.cy, m_sXAxisLabel));
+	dc.SetTextColor(GetGraphTextColor());
 
 	VERIFY(dc.SelectObject(pFontOld));
 	fontLabels.DeleteObject();
